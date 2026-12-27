@@ -1,11 +1,11 @@
 %% Time-varying attitude reference validation (guidance schema)
 clear;clc;close all
-[f,p]=uigetfile('*.control.csv','Select guidance-enabled control log');
+[f,p]=uigetfile('D:\Steam\steamapps\common\Kerbal Space Program\Screenshots\KerbalStarTracker\*.control.csv','Select guidance-enabled control log');
 if isequal(f,0),return;end
 C=readtable(fullfile(p,f),'TextType','string');
 assert(ismember('GuidanceMode',C.Properties.VariableNames),'Use a guidance-enabled log.');
 H=C(C.Event=="HOLD",:);assert(~isempty(H),'No controller HOLD rows.');
-[g,gp]=uigetfile('*.gyro.csv','Select matching gyro truth log (optional)');
+[g,gp]=uigetfile('D:\Steam\steamapps\common\Kerbal Space Program\Screenshots\KerbalStarTracker\*.gyro.csv','Select matching gyro truth log (optional)');
 t=H.UT_s-H.UT_s(1);
 qref=H{:,{'TargetQw','TargetQx','TargetQy','TargetQz'}};
 qe=H{:,{'EstimateQw','EstimateQx','EstimateQy','EstimateQz'}};

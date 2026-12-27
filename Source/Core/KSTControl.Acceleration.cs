@@ -8,8 +8,56 @@ namespace KerbalStarTracker.Core
     public sealed class AccelerationPrediction
     {
         public Q4 Attitude;
-        public V3 EndRateCorrection,RotationCorrection;
+        // Both expressed in gyro axes. EndRateCorrection recovers the
+        // gyro interval endpoint; FutureRateCorrection extrapolates to control UT.
+        public V3 EndRateCorrection,FutureRateCorrection,RotationCorrection;
+        public V3 ControlRateCorrection {get{return EndRateCorrection+FutureRateCorrection;}}
         public double CorrectionArcsec,PeakAccelerationRadS2;
+    }
+
+    // A feedback-only selection; never writes to the shared navigation
+    // snapshot or relaxes the existing attitude/covariance gate.
+    public sealed class ControlRateSelection
+    {
+        public V3 Baseline,Candidate,Feedback;
+        public bool HasCandidate,Applied;
+        public string Status;
+    }
+
+    public static class ControlRateFeedback
+    {
+        // Return false only when the raw or actually selected feedback rate
+        // exceeds the safety bound or is nonfinite. A missing model falls
+        // back to the original mean gyro rate; never use a previous candidate.
+        public static bool TrySelect(V3 raw,AccelerationPrediction prediction,bool enabled,
+            bool compareOnly,bool attitudeApplied,double maximumRate,out ControlRateSelection result)
+        {
+            result=new ControlRateSelection{Baseline=raw,Feedback=raw,Status="DISABLED"};
+            if(!NavMath.Finite(raw)||!NavMath.Finite(maximumRate)||!(maximumRate>0)||
+                Math.Sqrt(raw.Norm2)>maximumRate)
+            {result.Status="RAW_RATE_LIMIT";return false;}
+            if(!enabled)return true;
+            if(prediction==null)
+            {result.Status="NO_VALID_MODEL";return true;}
+            V3 correction=prediction.ControlRateCorrection;
+            V3 candidate=raw+correction;
+            if(!NavMath.Finite(correction)||!NavMath.Finite(candidate)||
+                !NavMath.Finite(candidate.Norm2))
+            {result.Status="NONFINITE_CANDIDATE";return true;}
+            result.HasCandidate=true;result.Candidate=candidate;
+            bool tooFast=Math.Sqrt(candidate.Norm2)>maximumRate;
+            if(compareOnly)
+            {result.Status=tooFast?"SHADOW_RATE_LIMIT":"VALID_SHADOW";return true;}
+            // Keep the attitude and rate models consistent. If the existing
+            // predictor fell back (e.g. invalid assisted covariance), the
+            // rate cannot silently opt back into the rejected model.
+            if(!attitudeApplied)
+            {result.Status="ATTITUDE_NOT_APPLIED";return true;}
+            if(tooFast)
+            {result.Status="PREDICTED_RATE_LIMIT";return false;}
+            result.Feedback=candidate;result.Applied=true;result.Status="VALID_ACTIVE";
+            return true;
+        }
     }
 
     public sealed class ControlAccelerationHistory
@@ -76,7 +124,7 @@ namespace KerbalStarTracker.Core
             reason="COMMAND_HISTORY_WARMUP";
             if(first<0)return false;
 
-            V3 endCorrection=new V3(),futureRotation=new V3();double peakAcceleration=0;
+            V3 endCorrection=new V3(),futureRate=new V3(),futureRotation=new V3();double peakAcceleration=0;
             for(int j=first;j<=last;j++)
             {
                 double l=issues[j].UT+alignmentSeconds;
@@ -99,10 +147,18 @@ namespace KerbalStarTracker.Core
                 // integral_e^t (t-tau)*alpha(tau) d tau.
                 lo=Math.Max(l,e);hi=Math.Min(r,t);
                 if(hi>lo)
+                {
+                    // Integral of the same causal acceleration over [e,t].
+                    // This recovers instantaneous feedback rate at controller UT.
+                    futureRate=futureRate+a*(hi-lo);
                     futureRotation=futureRotation+a*((hi-lo)*(2*t-hi-lo)/2);
+                }
             }
             V3 correction=endCorrection*h+futureRotation;
-            if(!NavMath.Finite(correction)||!NavMath.Finite(endCorrection)||
+            V3 rateCorrection=endCorrection+futureRate;
+            if(!NavMath.Finite(correction)||!NavMath.Finite(endCorrection)||!NavMath.Finite(futureRate)||
+                !NavMath.Finite(rateCorrection)||!NavMath.Finite(n.Rate+rateCorrection)||
+                Math.Sqrt(rateCorrection.Norm2)>maxAccelerationRadS2*(.5*T+h)+1e-9||
                 Math.Sqrt(correction.Norm2)>maxAccelerationRadS2*h*(T+h)*.5+1e-9)
             {reason="CORRECTION_BOUND";return false;}
             // Short-interval body-rate integral; one exponential, accurate to
@@ -112,7 +168,7 @@ namespace KerbalStarTracker.Core
             {
                 Q4 q=(n.SampleAttitude*NavMath.Exp(n.Rate*h+correction)).Unit();
                 result=new AccelerationPrediction{Attitude=q,EndRateCorrection=endCorrection,
-                    RotationCorrection=correction,PeakAccelerationRadS2=peakAcceleration,CorrectionArcsec=Q4.DistanceDeg(n.Attitude,q)*3600};
+                    FutureRateCorrection=futureRate,RotationCorrection=correction,PeakAccelerationRadS2=peakAcceleration,CorrectionArcsec=Q4.DistanceDeg(n.Attitude,q)*3600};
                 if(!NavMath.Finite(result.CorrectionArcsec))
                 {result=null;reason="NONFINITE_PREDICTION";return false;}
                 reason="VALID";return true;
