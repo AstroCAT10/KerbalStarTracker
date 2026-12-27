@@ -38,6 +38,17 @@ namespace KerbalStarTracker
         [KSPField(guiActive=true,guiName="Relative slew (deg)")]
         [UI_FloatRange(minValue=-45f,maxValue=45f,stepIncrement=1f)]
         public float slewAngleDegrees=10f;
+        // Dimensionless direction weights in the gyro frame. Their magnitude
+        // does not change the total signed slew angle.
+        [KSPField(guiActive=true,guiName="Slew axis X weight")]
+        [UI_FloatRange(minValue=-1f,maxValue=1f,stepIncrement=.1f)]
+        public float slewAxisX=1f;
+        [KSPField(guiActive=true,guiName="Slew axis Y weight")]
+        [UI_FloatRange(minValue=-1f,maxValue=1f,stepIncrement=.1f)]
+        public float slewAxisY=1f;
+        [KSPField(guiActive=true,guiName="Slew axis Z weight")]
+        [UI_FloatRange(minValue=-1f,maxValue=1f,stepIncrement=.1f)]
+        public float slewAxisZ=1f;
         [KSPField(guiActive=true,guiName="KST controller")] public string controllerStatus="Off";
         [KSPField(guiActive=true,guiName="Wheel calibration")] public string calibrationStatus="Required";
         [KSPField(guiActive=true,guiName="Attitude target [w x y z]")] public string targetDisplay="--";
@@ -95,6 +106,20 @@ namespace KerbalStarTracker
         public void SlewY(){Slew(new V3(0,1,0));}
         [KSPEvent(guiActive=true,guiName="Slew about gyro Z",active=true)]
         public void SlewZ(){Slew(new V3(0,0,1));}
+        [KSPEvent(guiActive=true,guiName="Slew about custom gyro axis",active=true)]
+        public void SlewCustom()
+        {
+            V3 axis=new V3(slewAxisX,slewAxisY,slewAxisZ);
+            if(!NavMath.Finite(axis)||axis.Norm2<1e-12)
+            {
+                controllerStatus="Invalid custom slew axis";
+                Debug.LogWarning("[KST controller] Custom slew denied: select a nonzero finite gyro axis.");
+                return;
+            }
+            // One relative rotation, not three Euler rotations. Slew() uses
+            // the existing signed angle, nav snapshot, and all safety checks.
+            Slew(axis.Unit());
+        }
         [KSPEvent(guiActive=true,guiName="Hold configured inertial q",active=true)]
         public void HoldConfigured()
         {StartHold(new Q4(targetW,targetX,targetY,targetZ),new V3(),false);}

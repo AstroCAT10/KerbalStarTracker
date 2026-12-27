@@ -1,7 +1,7 @@
 %% KST attitude controller: calibration, slew/hold and optional truth comparison
 % Select one or several .control.csv files from the same flight.
 clear; clc; close all
-[f,p]=uigetfile('*.control.csv','Select KST control logs','MultiSelect','on');
+[f,p]=uigetfile('D:\Steam\steamapps\common\Kerbal Space Program\Screenshots\KerbalStarTracker\*.control.csv','Select KST control logs','MultiSelect','on');
 if isequal(f,0),return;end
 if ischar(f),f={f};end
 T=table;
@@ -43,7 +43,7 @@ fprintf('Last estimated target error %.5f deg; final 1 s RMS %.5f deg\n',error(e
 % Optional truth validation: not consumed by the controller. Exact slerp at
 % controller UT, no truth extrapolation; avoid interpolating across epochs.
 truthTarget=nan(height(H),1);truthNav=truthTarget;
-[g,gp]=uigetfile('*.gyro.csv','Optional: select gyro truth log (Cancel to skip)');
+[g,gp]=uigetfile('D:\Steam\steamapps\common\Kerbal Space Program\Screenshots\KerbalStarTracker\*.gyro.csv','Optional: select gyro truth log (Cancel to skip)');
 if ~isequal(g,0)
     G=readtable(fullfile(gp,g),'TextType','string');G=sortrows(G,'UT_s');
     qg=G{:,{'TrueQw','TrueQx','TrueQy','TrueQz'}};
