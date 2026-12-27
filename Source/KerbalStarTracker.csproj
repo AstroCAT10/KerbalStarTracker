@@ -5,6 +5,7 @@
     <AssemblyName>KerbalStarTracker</AssemblyName>
     <RootNamespace>KerbalStarTracker</RootNamespace>
     <PlatformTarget>AnyCPU</PlatformTarget>
+	<DevRoot>D:\KSP\KerbalStarTracker</DevRoot>
 	<KSPRoot>D:\Steam\steamapps\common\Kerbal Space Program</KSPRoot>
     <KspManaged Condition="'$(KspManaged)' == '' and '$(KspRoot)' != ''">$(KspRoot)/KSP_x64_Data/Managed</KspManaged>
   </PropertyGroup>
@@ -23,5 +24,6 @@
   <Target Name="StagePlugin" AfterTargets="Build">
     <MakeDir Directories="$(MSBuildProjectDirectory)/../GameData/KerbalStarTracker/Plugins" />
     <Copy SourceFiles="$(TargetPath)" DestinationFolder="$(KspRoot)/GameData/KerbalStarTracker/Plugins" />
+	<Copy SourceFiles="$(TargetPath)" DestinationFolder="$(DevRoot)/GameData/KerbalStarTracker/Plugins" />
   </Target>
 </Project>
