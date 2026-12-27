@@ -9,7 +9,7 @@ namespace KerbalStarTracker.Core
     {
         public Q4 Attitude;
         public V3 EndRateCorrection,RotationCorrection;
-        public double CorrectionArcsec;
+        public double CorrectionArcsec,PeakAccelerationRadS2;
     }
 
     public sealed class ControlAccelerationHistory
@@ -76,7 +76,7 @@ namespace KerbalStarTracker.Core
             reason="COMMAND_HISTORY_WARMUP";
             if(first<0)return false;
 
-            V3 endCorrection=new V3(),futureRotation=new V3();
+            V3 endCorrection=new V3(),futureRotation=new V3();double peakAcceleration=0;
             for(int j=first;j<=last;j++)
             {
                 double l=issues[j].UT+alignmentSeconds;
@@ -89,6 +89,7 @@ namespace KerbalStarTracker.Core
                 // original predictor; do not invent or clip the acceleration.
                 if(!NavMath.Finite(a)||Math.Sqrt(a.Norm2)>maxAccelerationRadS2)
                 {reason="ACCELERATION_BOUND";return false;}
+                if(Math.Min(r,t)>Math.Max(l,s))peakAcceleration=Math.Max(peakAcceleration,Math.Sqrt(a.Norm2));
                 // Recover rate at gyro interval END from its measured mean:
                 // integral_s^e ((tau-s)/T)*alpha(tau) d tau.
                 double lo=Math.Max(l,s),hi=Math.Min(r,e);
@@ -111,7 +112,7 @@ namespace KerbalStarTracker.Core
             {
                 Q4 q=(n.SampleAttitude*NavMath.Exp(n.Rate*h+correction)).Unit();
                 result=new AccelerationPrediction{Attitude=q,EndRateCorrection=endCorrection,
-                    RotationCorrection=correction,CorrectionArcsec=Q4.DistanceDeg(n.Attitude,q)*3600};
+                    RotationCorrection=correction,PeakAccelerationRadS2=peakAcceleration,CorrectionArcsec=Q4.DistanceDeg(n.Attitude,q)*3600};
                 if(!NavMath.Finite(result.CorrectionArcsec))
                 {result=null;reason="NONFINITE_PREDICTION";return false;}
                 reason="VALID";return true;

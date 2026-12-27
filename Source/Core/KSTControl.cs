@@ -12,6 +12,10 @@ namespace KerbalStarTracker.Core
         public long Sequence;
         public int FilterResetSerial,SensorEpoch,ComputerSession;
         public double ExtrapolatedSeconds {get{return UT-SampleUT;}}
+        // Deep copy of the full sample-epoch right-error state covariance.
+        // Sensor noise parameters from the active gyro model, in SI angular units.
+        public double[,] SampleCovariance;
+        public double GyroArwRadSqrtS,GyroLsbRadS,GyroBiasWalkRadSPerSqrtS;
     }
 
     // B maps normalized [pitch,yaw,roll] commands to angular acceleration in

@@ -1,11 +1,11 @@
 %% KST controller acceleration-prediction comparison (new-schema logs)
 % Truth is optional for the controller itself, mandatory for this validation.
 clear;clc;close all
-[f,p]=uigetfile('*.control.csv','Select a NEW-schema control log');
+[f,p]=uigetfile('D:\Steam\steamapps\common\Kerbal Space Program\Screenshots\KerbalStarTracker\*.control.csv','Select a NEW-schema control log');
 if isequal(f,0),return;end
 C=readtable(fullfile(p,f),'TextType','string');
 assert(ismember('ConstantRateQw',C.Properties.VariableNames),'Select an acceleration prediction log.');
-[g,gp]=uigetfile('*.gyro.csv','Select truth gyro log from SAME test');
+[g,gp]=uigetfile('D:\Steam\steamapps\common\Kerbal Space Program\Screenshots\KerbalStarTracker\*.gyro.csv','Select truth gyro log from SAME test');
 if isequal(g,0),return;end
 G=sortrows(readtable(fullfile(gp,g),'TextType','string'),'UT_s');
 H=C(C.Event=="HOLD",:);

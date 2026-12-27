@@ -136,13 +136,21 @@ namespace KerbalStarTracker
         public bool TryGetControlNavigation(double ut,double maxExtrapolationSeconds,
             double accelerationSigmaDegS2,double maxPredicted3SigmaArcsec,out ControlNavigation nav,out string reason)
         {
+            return TryGetControlNavigation(ut,maxExtrapolationSeconds,accelerationSigmaDegS2,
+                maxPredicted3SigmaArcsec,false,out nav,out reason);
+        }
+
+        public bool TryGetControlNavigation(double ut,double maxExtrapolationSeconds,
+            double accelerationSigmaDegS2,double maxPredicted3SigmaArcsec,bool deferPredictionGate,
+            out ControlNavigation nav,out string reason)
+        {
             nav=null;reason="MEKF_UNAVAILABLE";
             if(!fusionEnabled||filter==null||!GyroReady())return false;
             try
             {
                 DrainGyro();
                 if(!filter.TryControlNavigation(ut,Math.Min(maxExtrapolationSeconds,maxGyroAgeSeconds),
-                    accelerationSigmaDegS2*NavMath.RadPerDeg,maxPredicted3SigmaArcsec,out nav,out reason))return false;
+                    accelerationSigmaDegS2*NavMath.RadPerDeg,maxPredicted3SigmaArcsec,deferPredictionGate,out nav,out reason))return false;
                 nav.SensorEpoch=sensorEpoch;nav.ComputerSession=controlSession;return true;
             }
             catch(Exception ex)

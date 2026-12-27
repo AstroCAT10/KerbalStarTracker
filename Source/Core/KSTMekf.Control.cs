@@ -10,6 +10,16 @@ namespace KerbalStarTracker.Core
         public bool TryControlNavigation(double ut,double maxExtrapolationSeconds,double accelerationSigmaRadS2,
             double maxPredicted3SigmaArcsec,out ControlNavigation nav,out string reason)
         {
+            return TryControlNavigation(ut,maxExtrapolationSeconds,accelerationSigmaRadS2,
+                maxPredicted3SigmaArcsec,false,out nav,out reason);
+        }
+
+        // Explicit opt-in snapshot for the controller's candidate-covariance
+        // selection. Sample validity and finiteness NEVER deferred; caller
+        // MUST gate the selected prediction BEFORE issuing a command.
+        public bool TryControlNavigation(double ut,double maxExtrapolationSeconds,double accelerationSigmaRadS2,
+            double maxPredicted3SigmaArcsec,bool deferPredictionGate,out ControlNavigation nav,out string reason)
+        {
             nav=null;reason="BAD_CONTROL_SETTINGS";
             if(!(maxExtrapolationSeconds>0&&maxExtrapolationSeconds<=.25&&accelerationSigmaRadS2>=0&&
                 NavMath.Finite(accelerationSigmaRadS2)&&maxPredicted3SigmaArcsec>0&&NavMath.Finite(maxPredicted3SigmaArcsec)))return false;
@@ -33,14 +43,16 @@ namespace KerbalStarTracker.Core
                 for(int i=0;i<3;i++)predicted.P[i,i]+=extra*extra;
             }
             double sigma=predicted.Attitude3SigmaMaxArcsec();
-            if(!NavMath.Finite(sigma)||sigma>maxPredicted3SigmaArcsec)
+            if(!NavMath.Finite(sigma)||(!deferPredictionGate&&sigma>maxPredicted3SigmaArcsec))
             {reason="CONTROL_PREDICTION_UNCERTAIN";return false;}
             V3 rate=last.Rate-current.Bias;
             if(!NavMath.Finite(rate)){reason="BAD_RATE";return false;}
             nav=new ControlNavigation{Attitude=predicted.Q,SampleAttitude=current.Q,UT=ut,
                 SampleUT=last.EndUT,SampleStartUT=last.StartUT,Sequence=last.Sequence,
                 MeasuredRate=last.Rate,Bias=current.Bias,Rate=rate,LastOpticalUT=LastOpticalUT,
-                Sample3SigmaArcsec=sample3,Predicted3SigmaArcsec=sigma,FilterResetSerial=ResetSerial};
+                Sample3SigmaArcsec=sample3,Predicted3SigmaArcsec=sigma,FilterResetSerial=ResetSerial,
+                SampleCovariance=current.Covariance(),GyroArwRadSqrtS=cfg.Gyro.ARW,
+                GyroLsbRadS=cfg.Gyro.LSB,GyroBiasWalkRadSPerSqrtS=cfg.Gyro.BiasWalk};
             reason="VALID";return true;
         }
     }
