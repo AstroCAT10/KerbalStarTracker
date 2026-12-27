@@ -1,0 +1,27 @@
+﻿<Project Sdk="Microsoft.NET.Sdk">
+  <PropertyGroup>
+    <TargetFramework>net48</TargetFramework>
+    <LangVersion>7.3</LangVersion>
+    <AssemblyName>KerbalStarTracker</AssemblyName>
+    <RootNamespace>KerbalStarTracker</RootNamespace>
+    <PlatformTarget>AnyCPU</PlatformTarget>
+	<KSPRoot>D:\Steam\steamapps\common\Kerbal Space Program</KSPRoot>
+    <KspManaged Condition="'$(KspManaged)' == '' and '$(KspRoot)' != ''">$(KspRoot)/KSP_x64_Data/Managed</KspManaged>
+  </PropertyGroup>
+  <ItemGroup>
+    <Reference Include="Assembly-CSharp"><HintPath>$(KspManaged)/Assembly-CSharp.dll</HintPath><Private>false</Private></Reference>
+    <Reference Include="UnityEngine"><HintPath>$(KspManaged)/UnityEngine.dll</HintPath><Private>false</Private></Reference>
+    <Reference Include="UnityEngine.CoreModule"><HintPath>$(KspManaged)/UnityEngine.CoreModule.dll</HintPath><Private>false</Private></Reference>
+    <Reference Include="UnityEngine.IMGUIModule"><HintPath>$(KspManaged)/UnityEngine.IMGUIModule.dll</HintPath><Private>false</Private></Reference>
+    <Reference Include="UnityEngine.ImageConversionModule"><HintPath>$(KspManaged)/UnityEngine.ImageConversionModule.dll</HintPath><Private>false</Private></Reference>
+    <Reference Include="UnityEngine.PhysicsModule"><HintPath>$(KspManaged)/UnityEngine.PhysicsModule.dll</HintPath><Private>false</Private></Reference>
+    <Reference Include="UnityEngine.UI"><HintPath>$(KspManaged)/UnityEngine.UI.dll</HintPath><Private>false</Private></Reference>
+  </ItemGroup>
+  <Target Name="CheckKspReferences" BeforeTargets="ResolveAssemblyReferences">
+    <Error Condition="!Exists('$(KspManaged)/Assembly-CSharp.dll')" Text="KSP assemblies not found. Set -p:KspRoot=YOUR_KSP_FOLDER or -p:KspManaged=EXACT_MANAGED_FOLDER." />
+  </Target>
+  <Target Name="StagePlugin" AfterTargets="Build">
+    <MakeDir Directories="$(MSBuildProjectDirectory)/../GameData/KerbalStarTracker/Plugins" />
+    <Copy SourceFiles="$(TargetPath)" DestinationFolder="$(KspRoot)/GameData/KerbalStarTracker/Plugins" />
+  </Target>
+</Project>
