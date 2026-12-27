@@ -9,7 +9,7 @@ namespace KerbalStarTracker
 {
     // This module NEVER reads a Transform, Rigidbody angular velocity, truth
     // quaternion, or body position. All navigation inputs are sensor outputs.
-    public sealed class ModuleKSTAttitudeComputer : PartModule
+    public sealed partial class ModuleKSTAttitudeComputer : PartModule
     {
         [KSPField] public bool fusionEnabled=false;
         // Fixed, calibrated rotation from gyro coordinates TO tracker camera coordinates.
@@ -29,80 +29,51 @@ namespace KerbalStarTracker
         [KSPField(guiActive=true,guiName="Attitude sigma [arcsec]")] public string attitudeSigma="--";
         [KSPField(guiActive=true,guiName="Max attitude 3σ [arcsec]")] public string attitude3SigmaMax="--";
         private ModuleKSTGyroscope gyro;
-        private ModuleKSTOpticalTracker optical;
         private DelayedMekf filter;
         private int sensorEpoch=-1,controlSession;
         private long lastSequence;
         private readonly List<GyroSample> samples=new List<GyroSample>();
-        private double opticalSeen=double.NaN,pendingUT;
-        private Q4 pendingQ,mounting;
-        private bool pending;
-        private double[,] opticalCov;
         private float nextResolve;
         private StreamWriter log;
         private int logRows;
         private double lastLogUT=double.NaN,lastLogOpticalUT=double.NaN;
         private MekfValidity? lastLogValidity;
         [KSPEvent(guiActive=true,guiName="Toggle MEKF",active=true)]
-        public void ToggleFusion(){fusionEnabled=!fusionEnabled;ResetFilter();fusionStatus=fusionEnabled?"Waiting for sensors":"Off";}
+        public void ToggleFusion(){CancelCalibration("Calibration cancelled: MEKF toggled");fusionEnabled=!fusionEnabled;ResetFilter();fusionStatus=fusionEnabled?"Waiting for sensors":"Off";}
         [KSPEvent(guiActive=true,guiName="Reset MEKF",active=true)]
         public void ResetFusion(){ResetFilter();fusionStatus="Waiting for optical";}
         [KSPEvent(guiActive=true,guiName="Toggle MEKF log",active=true)]
-        public void ToggleLog(){logFusion=!logFusion;if(!logFusion)CloseLog();}
+        public void ToggleLog(){logFusion=!logFusion;if(!logFusion){CloseLog();CloseSourceLog();}}
         private void ResetFilter()
         {
-            controlSession++;filter=null;sensorEpoch=-1;lastSequence=0;pending=false;opticalSeen=double.NaN;
+            controlSession++;filter=null;sensorEpoch=-1;lastSequence=0;ResetOpticalQueue();
             fusedQ=estimatedBias=attitudeSigma=attitude3SigmaMax="--";lastLogUT=lastLogOpticalUT=double.NaN;lastLogValidity=null;
-        }
-        // Do not silently bind an arbitrary sensor if a vessel has multiple
-        // trackers or gyros. One of each is required for this first integration.
-        private bool ResolveSensors()
-        {
-            ModuleKSTGyroscope g=null;ModuleKSTOpticalTracker o=null;int ng=0,no=0;
-            foreach(Part p in vessel.parts)foreach(PartModule module in p.Modules)
-            {
-                ModuleKSTGyroscope gg=module as ModuleKSTGyroscope;if(gg!=null){g=gg;ng++;}
-                ModuleKSTOpticalTracker oo=module as ModuleKSTOpticalTracker;if(oo!=null){o=oo;no++;}
-            }
-            if(ng!=1||no!=1){gyro=null;optical=null;ResetFilter();fusionStatus="Need exactly 1 gyro + 1 tracker";return false;}
-            if(g!=gyro||o!=optical){gyro=g;optical=o;ResetFilter();}
-            return true;
         }
         private void Update()
         {
-            if(!HighLogic.LoadedSceneIsFlight||!fusionEnabled||vessel==null||vessel!=FlightGlobals.ActiveVessel||!vessel.loaded||vessel.packed)
-            {ResetFilter();fusionStatus="Off / unavailable";return;}
+            if(!HighLogic.LoadedSceneIsFlight||vessel==null||vessel!=FlightGlobals.ActiveVessel||!vessel.loaded||vessel.packed)
+            {CancelCalibration("Vessel unavailable");if(filter!=null)ResetFilter();fusionStatus="Off / unavailable";return;}
             try
             {
-                if(gyro==null||optical==null||gyro.vessel!=vessel||optical.vessel!=vessel||Time.realtimeSinceStartup>=nextResolve)
+                if(!fusionEnabled)
+                {
+                    if(filter!=null)ResetFilter();
+                    TickCalibration();
+                    if(calTarget==null&&Time.realtimeSinceStartup>=nextResolve){nextResolve=Time.realtimeSinceStartup+1;ResolveSensors();}
+                    fusionStatus="Off";return;
+                }
+                if(calTarget!=null)CancelCalibration("Calibration cancelled: MEKF enabled");
+                if(!BindingsPresent()||Time.realtimeSinceStartup>=nextResolve)
                 {nextResolve=Time.realtimeSinceStartup+1;if(!ResolveSensors())return;}
-                if(gyro.NoiseSettings==null){fusionStatus="Waiting for gyro";return;}
+                if(gyro.NoiseSettings==null||!gyro.gyroEnabled||!gyro.LatestSampleValid)
+                {if(filter!=null)ResetFilter();fusionStatus="Waiting for gyro";return;}
                 if(filter==null||sensorEpoch!=gyro.Epoch)
                 {
                     ResetFilter();sensorEpoch=gyro.Epoch;
-                    var q=Quaternion.Euler(gyroToCameraEuler);
-                    mounting=new Q4(q.w,q.x,q.y,q.z).Unit(); // static configuration only
-                    opticalCov=KSTMekf.OpticalCovariance(mounting,opticalCrossAxisSigma_arcsec,opticalRollSigma_arcsec);
                     filter=new DelayedMekf(new MekfSettings(gyro.NoiseSettings,gyroHistorySeconds,gyro.MaxGap,maxAttitude3SigmaArcsec,opticalNisGate));
                 }
                 DrainGyro();
-                // Original API returns quaternion and ACQUISITION UT; never
-                // apply an asynchronous measurement at its arrival time.
-                Q4 opticalQ;double ut;
-                if(optical.TryGetOpticalAttitude(gyroHistorySeconds,out opticalQ,out ut)&&
-                    (!NavMath.Finite(opticalSeen)||ut>opticalSeen+1e-6))
-                {
-                    opticalSeen=ut;pendingUT=ut;
-                    pendingQ=(opticalQ*mounting).Unit();pending=true;
-                }
-                if(pending)
-                {
-                    string result=filter.Measure(pendingQ,pendingUT,opticalCov);
-                    // A rejected assisted optical measurement requests an
-                    // independent acquisition instead of repeating the same association.
-                    if(result=="OPTICAL_REJECTED_NIS")optical.RequestIndependentAcquisition(pendingUT);
-                    if(result!="WAIT_GYRO")pending=false;
-                }
+                PollOpticalSources();
                 MekfState x=filter.Current;double now=Planetarium.GetUniversalTime();
                 double max3Sigma;
                 MekfValidity reason=filter.GetValidity(now,maxGyroAgeSeconds,out max3Sigma);
@@ -117,18 +88,20 @@ namespace KerbalStarTracker
                 fusedQ=string.Format(CultureInfo.InvariantCulture,"{0:F7}, {1:F7}, {2:F7}, {3:F7}",qr.W,qr.X,qr.Y,qr.Z);
                 estimatedBias=string.Format(CultureInfo.InvariantCulture,"{0:F2}, {1:F2}, {2:F2}",b.X,b.Y,b.Z);
                 attitudeSigma=string.Format(CultureInfo.InvariantCulture,"{0:F2}, {1:F2}, {2:F2}",x.Sigma(0)*3600/NavMath.RadPerDeg,x.Sigma(1)*3600/NavMath.RadPerDeg,x.Sigma(2)*3600/NavMath.RadPerDeg);
-                if(logFusion&&(x.UT!=lastLogUT||filter.LastOpticalUT!=lastLogOpticalUT||lastLogValidity!=reason))
+                if(logFusion&&(x.UT!=lastLogUT||filter.LastOpticalUT!=lastLogOpticalUT||lastLogValidity!=reason||filter.AcceptedOptical!=lastLogAccepted))
                 {
-                    try{WriteLog(x,valid,reason,max3Sigma);lastLogUT=x.UT;lastLogOpticalUT=filter.LastOpticalUT;lastLogValidity=reason;}
-                    catch(Exception ex){logFusion=false;CloseLog();Debug.LogWarning("[KST MEKF] Log error: "+ex.Message);}
+                    try{WriteLog(x,valid,reason,max3Sigma);lastLogUT=x.UT;lastLogOpticalUT=filter.LastOpticalUT;lastLogValidity=reason;lastLogAccepted=filter.AcceptedOptical;}
+                    catch(Exception ex){logFusion=false;CloseLog();CloseSourceLog();Debug.LogWarning("[KST MEKF] Log error: "+ex.Message);}
                 }
             }
-            catch(Exception ex){ResetFilter();fusionStatus="MEKF error; check log";Debug.LogWarning("[KST MEKF] "+ex.Message);}
+            catch(Exception ex){CancelCalibration("Calibration error");ResetFilter();fusionStatus="MEKF error; check log";Debug.LogWarning("[KST MEKF] "+ex.Message);}
         }
         private void DrainGyro()
         {
+            int oldReset=filter.ResetSerial;
             gyro.ReadSince(lastSequence,samples);
             foreach(GyroSample s in samples){filter.Push(s);lastSequence=s.Sequence;}
+            if(filter.ResetSerial!=oldReset)ResetOpticalQueue();
         }
         // Main-thread navigation API for the attitude controller. Drain the
         // already available sensor queue so a physics callback need not wait
@@ -161,7 +134,7 @@ namespace KerbalStarTracker
         private bool GyroReady()
         {
             return gyro!=null&&gyro.gyroEnabled&&gyro.LatestSampleValid&&
-                sensorEpoch==gyro.Epoch&&vessel!=null&&gyro.vessel==vessel&&
+                sensorEpoch==gyro.Epoch&&BindingsPresent()&&vessel!=null&&gyro.vessel==vessel&&
                 vessel==FlightGlobals.ActiveVessel&&vessel.loaded&&!vessel.packed;
         }
         // Search-only snapshot at the image acquisition UT, not arrival UT.
@@ -172,7 +145,8 @@ namespace KerbalStarTracker
             out MekfTrackingPrior prior,out string reason)
         {
             prior=null;reason="MEKF_UNAVAILABLE";
-            if(!fusionEnabled||filter==null||requester==null||requester!=optical||!GyroReady())return false;
+            if(!fusionEnabled||filter==null||requester==null||!GyroReady())return false;
+            OpticalSource source=FindSource(requester);if(source==null){reason="MEKF_UNCALIBRATED_TRACKER";return false;}
             MekfState current=filter.Current;if(current==null){reason="MEKF_NOT_INITIALIZED";return false;}
             double now=Planetarium.GetUniversalTime();
             if(!NavMath.Finite(now)||now<current.UT-1e-6||now-current.UT>maxGyroAgeSeconds||
@@ -180,7 +154,8 @@ namespace KerbalStarTracker
             MekfState prediction;double extra;
             if(!filter.TryPredictAt(imageUT,maxExtrapolationSeconds,accelerationSigmaDegS2*NavMath.RadPerDeg,
                 out prediction,out extra)){reason="MEKF_NO_TIMESTAMPED_PREDICTION";return false;}
-            prior=MekfTrackingPrior.FromGyroState(prediction,mounting,filter.LastOpticalUT,extra);
+            // Mount uncertainty affects search windows for this camera only.
+            prior=MekfTrackingPrior.FromGyroState(TrackerMount.WithMountUncertainty(prediction,source.MountSigma),source.Mount,filter.LastOpticalUT,extra);
             if(prior==null){reason="MEKF_INVALID_COVARIANCE";return false;}
             if(!NavMath.Finite(maxPrior3SigmaArcsec)||maxPrior3SigmaArcsec<=0||
                 prior.Max3SigmaArcsec>maxPrior3SigmaArcsec)
@@ -215,7 +190,7 @@ namespace KerbalStarTracker
             if(++logRows%50==0)log.Flush();
         }
         private void CloseLog(){if(log!=null){log.Dispose();log=null;}}
-        private void OnDisable(){ResetFilter();CloseLog();}
-        private void OnDestroy(){CloseLog();}
+        private void OnDisable(){CancelCalibration("Computer disabled");ResetFilter();CloseLog();CloseSourceLog();}
+        private void OnDestroy(){CancelCalibration("Computer destroyed");CloseLog();CloseSourceLog();}
     }
 }

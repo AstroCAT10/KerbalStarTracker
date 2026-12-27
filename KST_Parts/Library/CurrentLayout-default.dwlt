@@ -48,7 +48,7 @@ MonoBehaviour:
   m_MinSize: {x: 679, y: 492}
   m_MaxSize: {x: 14002, y: 14042}
   vertical: 0
-  controlID: 107
+  controlID: 120
 --- !u!114 &3
 MonoBehaviour:
   m_ObjectHideFlags: 52
@@ -219,7 +219,7 @@ MonoBehaviour:
   m_MinSize: {x: 403, y: 492}
   m_MaxSize: {x: 10001, y: 14042}
   vertical: 1
-  controlID: 63
+  controlID: 53
 --- !u!114 &10
 MonoBehaviour:
   m_ObjectHideFlags: 52
@@ -244,7 +244,7 @@ MonoBehaviour:
   m_MinSize: {x: 403, y: 221}
   m_MaxSize: {x: 8003, y: 4021}
   vertical: 0
-  controlID: 43
+  controlID: 54
 --- !u!114 &11
 MonoBehaviour:
   m_ObjectHideFlags: 52
@@ -344,14 +344,14 @@ MonoBehaviour:
   m_LastFolders:
   - Assets/StarTrackerBasic
   m_LastFoldersGridSize: -1
-  m_LastProjectPath: D:\KSP\KerbalStarTracker\KSTparts\KST
+  m_LastProjectPath: D:\KSP\KerbalStarTracker\KST_Parts
   m_LockTracker:
     m_IsLocked: 0
   m_FolderTreeState:
     scrollPos: {x: 0, y: 0}
-    m_SelectedIDs: fa350000
-    m_LastClickedID: 13818
-    m_ExpandedIDs: 00000000f8350000
+    m_SelectedIDs: ae340000
+    m_LastClickedID: 13486
+    m_ExpandedIDs: 00000000a0340000
     m_RenameOverlay:
       m_UserAcceptedRename: 0
       m_Name: 
@@ -502,23 +502,23 @@ MonoBehaviour:
   m_SceneHierarchy:
     m_TreeViewState:
       scrollPos: {x: 0, y: 0}
-      m_SelectedIDs: 6e3a0000
-      m_LastClickedID: 14958
-      m_ExpandedIDs: d0dfffff04e0ffff26e3ffff92e3ffff1ce4ffffd4e4ffff9ce7ffff16e8ffff0ceaffff0eeaffff90eaffffa4eaffff3af5ffffba350000f83800000a3900007039000086390000b63900001c3a0000583a00006e3a0000
+      m_SelectedIDs: e2370000
+      m_LastClickedID: 14306
+      m_ExpandedIDs: 80f7fffff2f7ffff2af9ffff34f9ffff4efaffff6afbffffee340000543700007a370000c8370000e2370000
       m_RenameOverlay:
         m_UserAcceptedRename: 0
-        m_Name: StarTrackerBasic
-        m_OriginalName: StarTrackerBasic
+        m_Name: 
+        m_OriginalName: 
         m_EditFieldRect:
           serializedVersion: 2
           x: 0
           y: 0
           width: 0
           height: 0
-        m_UserData: -4450
+        m_UserData: 0
         m_IsWaitingForDelay: 0
         m_IsRenaming: 0
-        m_OriginalEventType: 0
+        m_OriginalEventType: 11
         m_IsRenamingFilename: 0
         m_ClientGUIView: {fileID: 4}
       m_SearchString: 
@@ -564,9 +564,9 @@ MonoBehaviour:
   m_PlayAudio: 0
   m_AudioPlay: 0
   m_Position:
-    m_Target: {x: -0.013147453, y: 0.047719344, z: 0.280118}
+    m_Target: {x: -0.03313205, y: 0.04627692, z: 0.35361066}
     speed: 2
-    m_Value: {x: -0.013147453, y: 0.047719344, z: 0.280118}
+    m_Value: {x: -0.03313205, y: 0.04627692, z: 0.35361066}
   m_RenderMode: 0
   m_CameraMode:
     drawMode: 0
@@ -612,13 +612,13 @@ MonoBehaviour:
     m_GridAxis: 1
     m_gridOpacity: 0.5
   m_Rotation:
-    m_Target: {x: 0.12807333, y: -0.80265856, z: 0.1862449, w: 0.55195886}
+    m_Target: {x: 0.06822498, y: -0.83314055, z: 0.105535775, w: 0.5386113}
     speed: 2
-    m_Value: {x: 0.12752208, y: -0.8021041, z: 0.18484877, w: 0.5533516}
+    m_Value: {x: 0.066453665, y: -0.8342534, z: 0.103134744, w: 0.53755796}
   m_Size:
     m_Target: 0.53292674
     speed: 2
-    m_Value: 0.5580385
+    m_Value: 0.53292674
   m_Ortho:
     m_Target: 1
     speed: 2

@@ -121,101 +121,101 @@ NavMeshSettings:
     debug:
       m_Flags: 0
   m_NavMeshData: {fileID: 0}
---- !u!1001 &149185884
+--- !u!1001 &1146534252
 PrefabInstance:
   m_ObjectHideFlags: 0
   serializedVersion: 2
   m_Modification:
     m_TransformParent: {fileID: 2059070250}
     m_Modifications:
-    - target: {fileID: -8679921383154817045, guid: ef5d9975b869b9d4a8f37cc38ef42b0e,
+    - target: {fileID: -8679921383154817045, guid: f22eaba8b04350a42adf96306903bed5,
         type: 3}
       propertyPath: m_RootOrder
       value: 0
       objectReference: {fileID: 0}
-    - target: {fileID: -8679921383154817045, guid: ef5d9975b869b9d4a8f37cc38ef42b0e,
+    - target: {fileID: -8679921383154817045, guid: f22eaba8b04350a42adf96306903bed5,
         type: 3}
       propertyPath: m_LocalPosition.x
-      value: 0
+      value: -0
       objectReference: {fileID: 0}
-    - target: {fileID: -8679921383154817045, guid: ef5d9975b869b9d4a8f37cc38ef42b0e,
+    - target: {fileID: -8679921383154817045, guid: f22eaba8b04350a42adf96306903bed5,
         type: 3}
       propertyPath: m_LocalPosition.y
       value: 0
       objectReference: {fileID: 0}
-    - target: {fileID: -8679921383154817045, guid: ef5d9975b869b9d4a8f37cc38ef42b0e,
+    - target: {fileID: -8679921383154817045, guid: f22eaba8b04350a42adf96306903bed5,
         type: 3}
       propertyPath: m_LocalPosition.z
       value: 0
       objectReference: {fileID: 0}
-    - target: {fileID: -8679921383154817045, guid: ef5d9975b869b9d4a8f37cc38ef42b0e,
+    - target: {fileID: -8679921383154817045, guid: f22eaba8b04350a42adf96306903bed5,
         type: 3}
       propertyPath: m_LocalRotation.w
       value: 1
       objectReference: {fileID: 0}
-    - target: {fileID: -8679921383154817045, guid: ef5d9975b869b9d4a8f37cc38ef42b0e,
+    - target: {fileID: -8679921383154817045, guid: f22eaba8b04350a42adf96306903bed5,
         type: 3}
       propertyPath: m_LocalRotation.x
       value: 0
       objectReference: {fileID: 0}
-    - target: {fileID: -8679921383154817045, guid: ef5d9975b869b9d4a8f37cc38ef42b0e,
+    - target: {fileID: -8679921383154817045, guid: f22eaba8b04350a42adf96306903bed5,
         type: 3}
       propertyPath: m_LocalRotation.y
       value: 0
       objectReference: {fileID: 0}
-    - target: {fileID: -8679921383154817045, guid: ef5d9975b869b9d4a8f37cc38ef42b0e,
+    - target: {fileID: -8679921383154817045, guid: f22eaba8b04350a42adf96306903bed5,
         type: 3}
       propertyPath: m_LocalRotation.z
       value: 0
       objectReference: {fileID: 0}
-    - target: {fileID: -8679921383154817045, guid: ef5d9975b869b9d4a8f37cc38ef42b0e,
+    - target: {fileID: -8679921383154817045, guid: f22eaba8b04350a42adf96306903bed5,
         type: 3}
       propertyPath: m_LocalEulerAnglesHint.x
       value: 0
       objectReference: {fileID: 0}
-    - target: {fileID: -8679921383154817045, guid: ef5d9975b869b9d4a8f37cc38ef42b0e,
+    - target: {fileID: -8679921383154817045, guid: f22eaba8b04350a42adf96306903bed5,
         type: 3}
       propertyPath: m_LocalEulerAnglesHint.y
       value: 0
       objectReference: {fileID: 0}
-    - target: {fileID: -8679921383154817045, guid: ef5d9975b869b9d4a8f37cc38ef42b0e,
+    - target: {fileID: -8679921383154817045, guid: f22eaba8b04350a42adf96306903bed5,
         type: 3}
       propertyPath: m_LocalEulerAnglesHint.z
       value: 0
       objectReference: {fileID: 0}
-    - target: {fileID: 919132149155446097, guid: ef5d9975b869b9d4a8f37cc38ef42b0e,
+    - target: {fileID: 919132149155446097, guid: f22eaba8b04350a42adf96306903bed5,
         type: 3}
       propertyPath: m_Name
-      value: GyroBasic
+      value: AttitudeComputerBasic
       objectReference: {fileID: 0}
     m_RemovedComponents: []
-  m_SourcePrefab: {fileID: 100100000, guid: ef5d9975b869b9d4a8f37cc38ef42b0e, type: 3}
---- !u!4 &149185885 stripped
+  m_SourcePrefab: {fileID: 100100000, guid: f22eaba8b04350a42adf96306903bed5, type: 3}
+--- !u!4 &1146534253 stripped
 Transform:
-  m_CorrespondingSourceObject: {fileID: -8679921383154817045, guid: ef5d9975b869b9d4a8f37cc38ef42b0e,
+  m_CorrespondingSourceObject: {fileID: -8679921383154817045, guid: f22eaba8b04350a42adf96306903bed5,
     type: 3}
-  m_PrefabInstance: {fileID: 149185884}
+  m_PrefabInstance: {fileID: 1146534252}
   m_PrefabAsset: {fileID: 0}
---- !u!1 &149185886 stripped
+--- !u!1 &1146534254 stripped
 GameObject:
-  m_CorrespondingSourceObject: {fileID: 919132149155446097, guid: ef5d9975b869b9d4a8f37cc38ef42b0e,
+  m_CorrespondingSourceObject: {fileID: 919132149155446097, guid: f22eaba8b04350a42adf96306903bed5,
     type: 3}
-  m_PrefabInstance: {fileID: 149185884}
+  m_PrefabInstance: {fileID: 1146534252}
   m_PrefabAsset: {fileID: 0}
---- !u!64 &149185887
+--- !u!64 &1146534255
 MeshCollider:
   m_ObjectHideFlags: 0
   m_CorrespondingSourceObject: {fileID: 0}
   m_PrefabInstance: {fileID: 0}
   m_PrefabAsset: {fileID: 0}
-  m_GameObject: {fileID: 149185886}
+  m_GameObject: {fileID: 1146534254}
   m_Material: {fileID: 0}
   m_IsTrigger: 0
   m_Enabled: 1
   serializedVersion: 4
   m_Convex: 1
   m_CookingOptions: 30
-  m_Mesh: {fileID: 0}
+  m_Mesh: {fileID: -5495902117074765545, guid: f22eaba8b04350a42adf96306903bed5, type: 3}
 --- !u!1 &2059070248
 GameObject:
   m_ObjectHideFlags: 0
@@ -246,7 +246,7 @@ MonoBehaviour:
   m_Name: 
   m_EditorClassIdentifier: 
   m_modelName: model
-  m_filePath: D:\Steam\steamapps\common\Kerbal Space Program\GameData\KerbalStarTracker\Parts\Gyro
+  m_filePath: KerbalStarTracker/Parts/AttitudeComputer
   m_production: 1
   m_writeTextures: 1
   m_textureFormat: 0
@@ -261,7 +261,7 @@ Transform:
   m_LocalPosition: {x: 0, y: 0, z: 0}
   m_LocalScale: {x: 1, y: 1, z: 1}
   m_Children:
-  - {fileID: 149185885}
+  - {fileID: 1146534253}
   m_Father: {fileID: 0}
   m_RootOrder: 0
   m_LocalEulerAnglesHint: {x: 0, y: 0, z: 0}

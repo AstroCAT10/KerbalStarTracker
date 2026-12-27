@@ -173,9 +173,9 @@ namespace KerbalStarTracker.Core
         INVALID_COVARIANCE, UNCERTAINTY_EXCEEDED
     }
 
-    // In-sequence delayed optical correction. Gyro samples must be continuous,
-    // optical acquisition epochs strictly increase. Anchor is at the most
-    // recent accepted optical epoch (advanced if its history is trimmed).
+    // Timestamped optical corrections with bounded, transactional replay for
+    // multiple asynchronous sources. The legacy Measure API stays in sequence.
+    // Anchor is at the most recent accepted optical epoch (advanced if needed).
     public sealed partial class DelayedMekf
     {
         private readonly MekfSettings cfg;
@@ -190,7 +190,7 @@ namespace KerbalStarTracker.Core
         public MekfState Current {get{return current==null?null:current.Clone();}}
         public DelayedMekf(MekfSettings settings){cfg=settings;}
         public void Reset(string reason="WAIT_OPTICAL")
-        {ResetSerial++;samples.Clear();anchor=current=null;LastOpticalUT=LastNis=double.NaN;AcceptedOptical=0;Status=reason;}
+        {ResetSerial++;samples.Clear();ClearOpticalHistory();anchor=current=null;LastOpticalUT=LastNis=double.NaN;AcceptedOptical=0;Status=reason;}
         public bool Push(GyroSample s)
         {
             if(s.Saturated){Reset("GYRO_SATURATED");return false;}
@@ -212,14 +212,17 @@ namespace KerbalStarTracker.Core
                 if(anchor!=null&&anchor.UT<old.EndUT)
                     KSTMekf.Propagate(anchor,old,old.EndUT,cfg.Gyro);
             }
-            if(remove>0)samples.RemoveRange(0,remove);
+            if(remove>0){samples.RemoveRange(0,remove);TrimOpticalHistory();}
             return true;
         }
         private bool Replay(MekfState x,double end)
         {
             if(end<x.UT-Eps)return false;
-            foreach(GyroSample s in samples)
+            int lo=0,hi=samples.Count;
+            while(lo<hi){int mid=lo+(hi-lo)/2;if(samples[mid].EndUT<=x.UT)lo=mid+1;else hi=mid;}
+            for(int i=lo;i<samples.Count;i++)
             {
+                GyroSample s=samples[i];
                 if(s.EndUT<=x.UT)continue;
                 if(s.StartUT>x.UT+Eps)return false;
                 double until=Math.Min(end,s.EndUT);
@@ -228,32 +231,12 @@ namespace KerbalStarTracker.Core
             }
             return Math.Abs(x.UT-end)<=Eps;
         }
-        // WAIT_GYRO is retryable; other statuses consume the optical frame.
+        // Legacy API retains strict increasing optical time semantics.
         public string Measure(Q4 measured,double ut,double[,] covariance)
         {
-            if(!NavMath.Finite(ut)){Status="BAD_OPTICAL_TIME";return Status;}
-            if(NavMath.Finite(LastOpticalUT)&&ut<=LastOpticalUT+Eps){Status="DUPLICATE_OR_OLD";return Status;}
-            if(samples.Count==0||ut>samples[samples.Count-1].EndUT){Status="WAIT_GYRO";return Status;}
-            double newest=samples[samples.Count-1].EndUT;
-            if(ut<samples[0].StartUT || (anchor!=null&&ut<anchor.UT))
-            {Status="OPTICAL_TOO_OLD";return Status;}
-            // Availability for control is not the same as estimator initialization.
-            // Even if uncertainty exceeded the limit during a blackout, keep
-            // the bias, covariance and NIS gate for the next optical correction.
-            bool fresh=anchor==null;
-            MekfState updated;
-            if(fresh){updated=KSTMekf.Initialize(measured,ut,covariance,cfg.Gyro);LastNis=double.NaN;}
-            else
-            {
-                updated=anchor.Clone();
-                if(!Replay(updated,ut)){Status="OPTICAL_HISTORY_GAP";return Status;}
-                double nis;bool accepted=KSTMekf.Correct(updated,measured,covariance,cfg.NisGate,out nis);LastNis=nis;
-                if(!accepted){Status="OPTICAL_REJECTED_NIS";return Status;}
-            }
-            var replayed=updated.Clone();
-            if(!Replay(replayed,newest)){Status="OPTICAL_HISTORY_GAP";return Status;}
-            anchor=updated;current=replayed;LastOpticalUT=ut;AcceptedOptical++;
-            Status=fresh?"INITIALIZED":"OPTICAL_ACCEPTED";return Status;
+            if(NavMath.Finite(LastOpticalUT)&&ut<=LastOpticalUT+Eps)
+            {Status="DUPLICATE_OR_OLD";return Status;}
+            return MeasureOptical(0,measured,ut,covariance,0);
         }
         // Causal, read-only prediction at the image acquisition epoch.
         // Never use an optical correction acquired at or after this frame.

@@ -1,0 +1,1 @@
+The build copies KerbalStarTracker.dll here. No DLL is supplied in this starter.
