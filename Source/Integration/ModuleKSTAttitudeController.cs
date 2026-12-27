@@ -20,6 +20,12 @@ namespace KerbalStarTracker
         [KSPField] public float maxControlExtrapolationSeconds=.065f;
         [KSPField] public float controlAccelerationSigma_deg_s2=5f;
         [KSPField] public float maxPredicted3Sigma_arcsec=75f;
+        // Keep the existing held-rate covariance gate even when using the
+        // acceleration-assisted attitude. This is a model comparison first.
+        [KSPField] public bool accelerationPredictionEnabled=true;
+        [KSPField] public bool accelerationPredictionCompareOnly=true;
+        [KSPField] public float accelerationCommandAlignmentSeconds=-.03f;
+        [KSPField] public float accelerationModelScale=.95f;
         [KSPField] public float manualOverrideThreshold=.08f;
         [KSPField(guiActive=true,guiName="Calibration pulse command")]
         [UI_FloatRange(minValue=.005f,maxValue=.15f,stepIncrement=.005f)]
@@ -55,6 +61,7 @@ namespace KerbalStarTracker
         [KSPField(guiActive=true,guiName="Attitude error [deg]")] public string controlError="--";
         [KSPField(guiActive=true,guiName="Wheel cmd [p y r]")] public string commandDisplay="--";
         [KSPField(guiActive=true,guiName="Estimated rate [deg/s]")] public string rateDisplay="--";
+        [KSPField(guiActive=true,guiName="Acceleration prediction")] public string predictionDisplay="Shadow / waiting";
 
         private enum Mode{Off,Calibrate,Hold}
         private Mode mode;
@@ -75,6 +82,11 @@ namespace KerbalStarTracker
         private readonly V3[] columns=new V3[3];
         private StreamWriter log;
         private int logRows;
+        private readonly ControlAccelerationHistory accelerationHistory=new ControlAccelerationHistory();
+        private AccelerationPrediction assisted;
+        private Q4 constantRateAttitude;
+        private string predictionReason="NOT_HOLDING";
+        private bool predictionApplied;
 
         [KSPEvent(guiActive=true,guiName="Calibrate wheel response",active=true)]
         public void Calibrate()
@@ -90,6 +102,7 @@ namespace KerbalStarTracker
             {controllerStatus="Invalid calibration settings";return;}
             if(Math.Sqrt(n.Rate.Norm2)>startRate){controllerStatus="Despin first; gyro rate too high";return;}
             effectiveness=null;calibrationStatus="Calibrating";
+            accelerationHistory.Clear();
             calVessel=vessel;calReference=vessel.ReferenceTransform;calPartCount=vessel.parts.Count;calComputer=computer;
             for(int i=0;i<3;i++)columns[i]=new V3();
             calAxis=0;phase=0;phaseStart=n.UT;lastFitSample=double.NaN;fit=null;
@@ -130,6 +143,46 @@ namespace KerbalStarTracker
         [KSPEvent(guiActive=true,guiName="Toggle controller log",active=true)]
         public void ToggleLog(){logController=!logController;if(!logController)CloseLog();}
 
+        [KSPEvent(guiActive=true,guiName="Cycle prediction: shadow / active / off",active=true)]
+        public void CyclePrediction()
+        {
+            if(!accelerationPredictionEnabled)
+            {accelerationPredictionEnabled=true;accelerationPredictionCompareOnly=true;}
+            else if(accelerationPredictionCompareOnly)accelerationPredictionCompareOnly=false;
+            else accelerationPredictionEnabled=false;
+            predictionDisplay=PredictionMode()+" / waiting";
+        }
+
+        private string PredictionMode()
+        {return !accelerationPredictionEnabled?"OFF":accelerationPredictionCompareOnly?"SHADOW":"ACTIVE";}
+
+        private void PreparePrediction(ControlNavigation n)
+        {
+            constantRateAttitude=n.Attitude;assisted=null;predictionApplied=false;
+            predictionReason="DISABLED";
+            if(accelerationPredictionEnabled)
+            {
+                // Bound using the existing acceleration limit and modest
+                // numeric/model-scale margin. All baseline validity checks
+                // have already passed before this method is called.
+                double bound=maxAcceleration_deg_s2*NavMath.RadPerDeg*1.05*
+                    Math.Max(1.0,accelerationModelScale);
+                if(accelerationHistory.TryPredict(n,accelerationCommandAlignmentSeconds,
+                    accelerationModelScale,bound,out assisted,out predictionReason))
+                {
+                    if(!accelerationPredictionCompareOnly)
+                    {
+                        n.Attitude=assisted.Attitude;
+                        predictionApplied=true;
+                    }
+                    // Rate feedback remains the original bias-corrected gyro
+                    // interval mean. The endpoint correction is ONLY used
+                    // for attitude prediction and diagnostic logging.
+                }
+            }
+            predictionDisplay=PredictionMode()+" / "+predictionReason;
+        }
+
         private void Slew(V3 axis)
         {
             if(!NavMath.Finite(slewAngleDegrees)||Math.Abs(slewAngleDegrees)>45){controllerStatus="Invalid slew angle";return;}
@@ -147,6 +200,8 @@ namespace KerbalStarTracker
             try
             {
                 var cfg=new ControlSettings(attitudeGain,rateGain,maxSlewRate_deg_s,maxAcceleration_deg_s2,maxCommand);
+                if(mode!=Mode.Hold||!SameSession(n))accelerationHistory.Clear();
+                PreparePrediction(n);
                 Q4 q=useRelative?(n.Attitude*NavMath.Exp(relative)).Unit():absolute.Unit();
                 if(!RateErrorOk(n,q,out why)){Stop(why);return;}
                 target=q;tuning=cfg;targetDisplay=QText(q);CaptureSession(n);mode=Mode.Hold;
@@ -230,6 +285,8 @@ namespace KerbalStarTracker
             if(wasActive)WriteSafe("STOP",null,null,new V3(),reason);
             if(mode==Mode.Calibrate){effectiveness=null;calibrationStatus="Calibration incomplete";}
             mode=Mode.Off;Unsubscribe();lastTick=double.NaN;controllerStatus=reason;
+            accelerationHistory.Clear();assisted=null;predictionApplied=false;
+            predictionReason="NOT_HOLDING";predictionDisplay=PredictionMode()+" / waiting";
             commandDisplay="--";controlError="--";
             if(wasActive)CloseLog();
         }
@@ -330,12 +387,21 @@ namespace KerbalStarTracker
                 else
                 {
                     if(!RateErrorOk(n,target,out why)){Stop(why);return;}
+                    PreparePrediction(n);
+                    if(!RateErrorOk(n,target,out why)){Stop(why);return;}
                     o=KSTQuaternionController.Compute(n.Attitude,target,n.Rate,effectiveness,tuning);
                     command=o.Command;controlError=o.ErrorDeg.ToString("F4",CultureInfo.InvariantCulture);
                     controllerStatus=o.CommandLimited?"Holding (command limited)":"Holding inertial target";
                 }
                 if(!NavMath.Finite(command)){Stop("Nonfinite command");return;}
                 st.pitch=(float)command.X;st.yaw=(float)command.Y;st.roll=(float)command.Z;
+                if(mode==Mode.Hold)
+                {
+                    // Record the actual float command, not the requested
+                    // acceleration or the command computed before limiting.
+                    accelerationHistory.Record(n.UT,effectiveness.Apply(
+                        new V3(st.pitch,st.yaw,st.roll)));
+                }
                 commandDisplay=VText(command);
                 WriteSafe(mode==Mode.Calibrate?"CAL":"HOLD",n,o,command,controllerStatus);
             }
@@ -361,9 +427,11 @@ namespace KerbalStarTracker
                     string dir=Path.Combine(KSPUtil.ApplicationRootPath,"Screenshots","KerbalStarTracker");
                     Directory.CreateDirectory(dir);
                     log=new StreamWriter(Path.Combine(dir,"KST_"+DateTime.UtcNow.ToString("yyyyMMdd_HHmmss_fff",IC)+"_"+GetInstanceID()+".control.csv"));logRows=0;
-                    log.WriteLine("Event,Mode,Reason,UT_s,SampleStartUT_s,SampleUT_s,LastOpticalUT_s,Extrap_s,Sample3Sigma_arcsec,Predicted3Sigma_arcsec,SensorEpoch,ComputerSession,FilterResetSerial,Sequence,EstimateQw,EstimateQx,EstimateQy,EstimateQz,SampleQw,SampleQx,SampleQy,SampleQz,TargetQw,TargetQx,TargetQy,TargetQz,MeasuredX_deg_s,MeasuredY_deg_s,MeasuredZ_deg_s,BiasX_deg_h,BiasY_deg_h,BiasZ_deg_h,RateX_deg_s,RateY_deg_s,RateZ_deg_s,ErrorX_deg,ErrorY_deg,ErrorZ_deg,Error_deg,DesiredRateX_deg_s,DesiredRateY_deg_s,DesiredRateZ_deg_s,DesiredAccelX_deg_s2,DesiredAccelY_deg_s2,DesiredAccelZ_deg_s2,PitchCmd,YawCmd,RollCmd,RateLimited,AccelLimited,CommandLimited,CalAxis,CalPhase,CalFitSamples,BPitchX_deg_s2,BPitchY_deg_s2,BPitchZ_deg_s2,BYawX_deg_s2,BYawY_deg_s2,BYawZ_deg_s2,BRollX_deg_s2,BRollY_deg_s2,BRollZ_deg_s2,BCondition");
+                    log.WriteLine("Event,Mode,Reason,UT_s,SampleStartUT_s,SampleUT_s,LastOpticalUT_s,Extrap_s,Sample3Sigma_arcsec,Predicted3Sigma_arcsec,SensorEpoch,ComputerSession,FilterResetSerial,Sequence,EstimateQw,EstimateQx,EstimateQy,EstimateQz,SampleQw,SampleQx,SampleQy,SampleQz,TargetQw,TargetQx,TargetQy,TargetQz,MeasuredX_deg_s,MeasuredY_deg_s,MeasuredZ_deg_s,BiasX_deg_h,BiasY_deg_h,BiasZ_deg_h,RateX_deg_s,RateY_deg_s,RateZ_deg_s,ErrorX_deg,ErrorY_deg,ErrorZ_deg,Error_deg,DesiredRateX_deg_s,DesiredRateY_deg_s,DesiredRateZ_deg_s,DesiredAccelX_deg_s2,DesiredAccelY_deg_s2,DesiredAccelZ_deg_s2,PitchCmd,YawCmd,RollCmd,RateLimited,AccelLimited,CommandLimited,CalAxis,CalPhase,CalFitSamples,BPitchX_deg_s2,BPitchY_deg_s2,BPitchZ_deg_s2,BYawX_deg_s2,BYawY_deg_s2,BYawZ_deg_s2,BRollX_deg_s2,BRollY_deg_s2,BRollZ_deg_s2,BCondition,PredictionMode,PredictionStatus,PredictionApplied,ConstantRateQw,ConstantRateQx,ConstantRateQy,ConstantRateQz,AssistedQw,AssistedQx,AssistedQy,AssistedQz,PredictionCorrection_arcsec,EndRateCorrectionX_deg_s,EndRateCorrectionY_deg_s,EndRateCorrectionZ_deg_s,CommandAlignment_s,AccelerationModelScale");
                 }
                 double d=1/NavMath.RadPerDeg;
+                bool predictionRow=n!=null&&mode==Mode.Hold&&(type=="HOLD"||type=="TARGET");
+                AccelerationPrediction p=predictionRow?assisted:null;
                 log.WriteLine(string.Join(",",new[]{Txt(type),Txt(mode.ToString()),Txt(reason),Num(n==null?Planetarium.GetUniversalTime():n.UT),
                     Num(n==null?double.NaN:n.SampleStartUT),Num(n==null?double.NaN:n.SampleUT),Num(n==null?double.NaN:n.LastOpticalUT),
                     Num(n==null?double.NaN:n.ExtrapolatedSeconds),Num(n==null?double.NaN:n.Sample3SigmaArcsec),Num(n==null?double.NaN:n.Predicted3SigmaArcsec),
@@ -375,7 +443,11 @@ namespace KerbalStarTracker
                     o!=null&&o.RateLimited?"1":"0",o!=null&&o.AccelerationLimited?"1":"0",o!=null&&o.CommandLimited?"1":"0",
                     (mode==Mode.Calibrate?calAxis:-1).ToString(IC),(mode==Mode.Calibrate?phase:-1).ToString(IC),(fit==null?0:fit.Count).ToString(IC),
                     VCsv(effectiveness==null?Nan3:effectiveness.Pitch*d),VCsv(effectiveness==null?Nan3:effectiveness.Yaw*d),
-                    VCsv(effectiveness==null?Nan3:effectiveness.Roll*d),Num(effectiveness==null?double.NaN:effectiveness.Condition)}));
+                    VCsv(effectiveness==null?Nan3:effectiveness.Roll*d),Num(effectiveness==null?double.NaN:effectiveness.Condition),
+                    Txt(PredictionMode()),Txt(predictionRow?predictionReason:"NOT_HOLDING"),
+                    predictionRow&&predictionApplied?"1":"0",QCsv(predictionRow?constantRateAttitude:Nan4),
+                    QCsv(p==null?Nan4:p.Attitude),Num(p==null?double.NaN:p.CorrectionArcsec),
+                    VCsv(p==null?Nan3:p.EndRateCorrection*d),Num(accelerationCommandAlignmentSeconds),Num(accelerationModelScale)}));
                 if(++logRows%25==0||type=="STOP"||type=="CAL_DONE")log.Flush();
             }
             catch(Exception ex){logController=false;CloseLog();Debug.LogWarning("[KST controller] log: "+ex.Message);}

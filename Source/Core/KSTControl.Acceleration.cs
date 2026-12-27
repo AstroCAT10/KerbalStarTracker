@@ -1,0 +1,122 @@
+using System;
+using System.Collections.Generic;
+
+namespace KerbalStarTracker.Core
+{
+    // Read-only controller-epoch prediction. The caller first obtains a VALID
+    // constant-rate ControlNavigation. No truth or persistent filter is used.
+    public sealed class AccelerationPrediction
+    {
+        public Q4 Attitude;
+        public V3 EndRateCorrection,RotationCorrection;
+        public double CorrectionArcsec;
+    }
+
+    public sealed class ControlAccelerationHistory
+    {
+        private struct Issue
+        {
+            public double UT;
+            public V3 Acceleration;
+            public Issue(double ut,V3 acceleration){UT=ut;Acceleration=acceleration;}
+        }
+        private readonly List<Issue> issues=new List<Issue>();
+        private const double Eps=1e-8;
+        private const double MaxGap=.05; // fallback for discontinuous physics callbacks
+        public void Clear(){issues.Clear();}
+
+        // Record ONLY after actually assigning the final float actuator commands.
+        // Invalidate on a time discontinuity; retain enough history for both
+        // gyro integration interval and control extrapolation.
+        public void Record(double ut,V3 acceleration)
+        {
+            if(!NavMath.Finite(ut)||!NavMath.Finite(acceleration)){Clear();return;}
+            if(issues.Count>0)
+            {
+                double dt=ut-issues[issues.Count-1].UT;
+                if(dt< -Eps||dt>MaxGap)Clear();
+                else if(Math.Abs(dt)<=Eps)
+                {issues[issues.Count-1]=new Issue(ut,acceleration);return;}
+            }
+            issues.Add(new Issue(ut,acceleration));
+            while(issues.Count>128||(issues.Count>1&&ut-issues[0].UT>.5))
+                issues.RemoveAt(0);
+        }
+
+        // Signed alignment is effective command time minus logged issue UT.
+        // Negative alignment is permitted for known callback/physics timestamp
+        // conventions, NEVER for using commands issued at/after n.UT.
+        // alpha(t) is zero-order held between known, aligned command epochs;
+        // hold the last known acceleration through the prediction epoch.
+        public bool TryPredict(ControlNavigation n,double alignmentSeconds,
+            double scale,double maxAccelerationRadS2,out AccelerationPrediction result,out string reason)
+        {
+            result=null;reason="BAD_MODEL_SETTINGS";
+            if(n==null||!NavMath.Finite(alignmentSeconds)||Math.Abs(alignmentSeconds)>.06||
+                !NavMath.Finite(scale)||scale<0||scale>1.5||
+                !NavMath.Finite(maxAccelerationRadS2)||maxAccelerationRadS2<=0)return false;
+            double s=n.SampleStartUT,e=n.SampleUT,t=n.UT,T=e-s,h=t-e;
+            reason="BAD_INTERVAL";
+            if(!NavMath.Finite(s)||!NavMath.Finite(e)||!NavMath.Finite(t)||
+                !(T>0&&T<=.1)||h< -Eps||h>.15||!NavMath.Finite(n.Rate))return false;
+            reason="NO_EXTRAPOLATION";
+            if(h<=Eps)return false;
+
+            // Strictly causal in the ISSUE epoch even for negative alignment.
+            int last=issues.Count-1;
+            while(last>=0&&issues[last].UT>=t-Eps)last--;
+            reason="NO_COMMAND_HISTORY";
+            if(last<0)return false;
+            reason="COMMAND_HISTORY_STALE";
+            if(t-issues[last].UT>MaxGap+Eps)return false;
+            // A positive offset can place recent known commands in the future:
+            // only intervals whose aligned start precedes t contribute.
+            int first=last;
+            while(first>=0&&issues[first].UT+alignmentSeconds>s+Eps)first--;
+            reason="COMMAND_HISTORY_WARMUP";
+            if(first<0)return false;
+
+            V3 endCorrection=new V3(),futureRotation=new V3();
+            for(int j=first;j<=last;j++)
+            {
+                double l=issues[j].UT+alignmentSeconds;
+                double r=j<last?issues[j+1].UT+alignmentSeconds:t;
+                if(l>=t)break;
+                if(j<last&&issues[j+1].UT-issues[j].UT>MaxGap+Eps)
+                {reason="COMMAND_HISTORY_GAP";return false;}
+                V3 a=issues[j].Acceleration*scale;
+                // B*u must remain plausible. Faulty history falls back to the
+                // original predictor; do not invent or clip the acceleration.
+                if(!NavMath.Finite(a)||Math.Sqrt(a.Norm2)>maxAccelerationRadS2)
+                {reason="ACCELERATION_BOUND";return false;}
+                // Recover rate at gyro interval END from its measured mean:
+                // integral_s^e ((tau-s)/T)*alpha(tau) d tau.
+                double lo=Math.Max(l,s),hi=Math.Min(r,e);
+                if(hi>lo)
+                    endCorrection=endCorrection+a*((hi-lo)*(hi+lo-2*s)/(2*T));
+                // Additional rotation during extrapolation:
+                // integral_e^t (t-tau)*alpha(tau) d tau.
+                lo=Math.Max(l,e);hi=Math.Min(r,t);
+                if(hi>lo)
+                    futureRotation=futureRotation+a*((hi-lo)*(2*t-hi-lo)/2);
+            }
+            V3 correction=endCorrection*h+futureRotation;
+            if(!NavMath.Finite(correction)||!NavMath.Finite(endCorrection)||
+                Math.Sqrt(correction.Norm2)>maxAccelerationRadS2*h*(T+h)*.5+1e-9)
+            {reason="CORRECTION_BOUND";return false;}
+            // Short-interval body-rate integral; one exponential, accurate to
+            // first order in noncommuting increments. Same right convention
+            // as the MEKF. Never mutate n or the persistent filter here.
+            try
+            {
+                Q4 q=(n.SampleAttitude*NavMath.Exp(n.Rate*h+correction)).Unit();
+                result=new AccelerationPrediction{Attitude=q,EndRateCorrection=endCorrection,
+                    RotationCorrection=correction,CorrectionArcsec=Q4.DistanceDeg(n.Attitude,q)*3600};
+                if(!NavMath.Finite(result.CorrectionArcsec))
+                {result=null;reason="NONFINITE_PREDICTION";return false;}
+                reason="VALID";return true;
+            }
+            catch(ArgumentException){reason="BAD_QUATERNION";return false;}
+        }
+    }
+}
