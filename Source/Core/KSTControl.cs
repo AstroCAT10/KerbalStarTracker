@@ -57,6 +57,8 @@ namespace KerbalStarTracker.Core
     public sealed class ControlOutput
     {
         public V3 RotationError,DesiredRate,DesiredAcceleration,RawCommand,Command;
+        public V3 ReferenceRateCurrent,ReferenceAccelerationCurrent;
+        public bool AccelerationFeedforwardApplied;
         public bool RateLimited,AccelerationLimited,CommandLimited;
         public double ErrorDeg {get{return Math.Sqrt(RotationError.Norm2)/NavMath.RadPerDeg;}}
     }
@@ -74,11 +76,27 @@ namespace KerbalStarTracker.Core
         }
         public static ControlOutput Compute(Q4 current,Q4 target,V3 rate,ControlEffectiveness b,ControlSettings cfg)
         {
-            if(b==null||cfg==null||!NavMath.Finite(rate))throw new ArgumentException("Invalid control input");
+            // Preserve the original fixed-target API and numerical behavior.
+            return Compute(current,target,rate,new V3(),new V3(),b,cfg);
+        }
+        public static ControlOutput Compute(Q4 current,Q4 target,V3 rate,V3 referenceRate,
+            V3 referenceAcceleration,ControlEffectiveness b,ControlSettings cfg)
+        {
+            if(b==null||cfg==null||!NavMath.Finite(rate)||!NavMath.Finite(referenceRate)||
+                !NavMath.Finite(referenceAcceleration))throw new ArgumentException("Invalid control input");
             var o=new ControlOutput();
-            o.RotationError=RotationError(current,target);
-            o.DesiredRate=LimitNorm(o.RotationError*cfg.AttitudeGain,cfg.MaxRate,out o.RateLimited);
-            o.DesiredAcceleration=LimitNorm((o.DesiredRate-rate)*cfg.RateGain,cfg.MaxAcceleration,out o.AccelerationLimited);
+            Q4 qe=(current.Unit().Inverse()*target.Unit()).Unit();
+            o.RotationError=NavMath.Log(qe);
+            // Transport desired-body derivatives to the actual gyro frame.
+            o.ReferenceRateCurrent=qe.Rotate(referenceRate);
+            o.ReferenceAccelerationCurrent=qe.Rotate(referenceAcceleration)-
+                V3.Cross(rate,o.ReferenceRateCurrent);
+            o.DesiredRate=LimitNorm(o.ReferenceRateCurrent+o.RotationError*cfg.AttitudeGain,cfg.MaxRate,out o.RateLimited);
+            // Suppress acceleration feedforward if the combined rate target
+            // was clipped: its unbounded derivative is no longer appropriate.
+            o.AccelerationFeedforwardApplied=!o.RateLimited&&o.ReferenceAccelerationCurrent.Norm2>0;
+            V3 ff=o.AccelerationFeedforwardApplied?o.ReferenceAccelerationCurrent:new V3();
+            o.DesiredAcceleration=LimitNorm((o.DesiredRate-rate)*cfg.RateGain+ff,cfg.MaxAcceleration,out o.AccelerationLimited);
             o.RawCommand=b.Invert(o.DesiredAcceleration);
             if(!NavMath.Finite(o.RawCommand))throw new ArgumentException("Nonfinite control output");
             // Uniform scaling keeps the requested acceleration direction.

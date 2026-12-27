@@ -1,10 +1,10 @@
 %% KST acceleration-assisted covariance diagnostics (new-schema CSV)
 clear;clc;close all
-[f,p]=uigetfile('*.control.csv','Select covariance-enabled control log');
+[f,p]=uigetfile('D:\Steam\steamapps\common\Kerbal Space Program\Screenshots\KerbalStarTracker\*.control.csv','Select covariance-enabled control log');
 if isequal(f,0),return;end
 C=readtable(fullfile(p,f),'TextType','string');
 assert(ismember('Assisted3Sigma_arcsec',C.Properties.VariableNames),'Use new covariance log.');
-[g,gp]=uigetfile('*.gyro.csv','Select matching gyro truth log (optional)');
+[g,gp]=uigetfile('D:\Steam\steamapps\common\Kerbal Space Program\Screenshots\KerbalStarTracker\*.gyro.csv','Select matching gyro truth log (optional)');
 H=C(C.Event=="HOLD",:);assert(~isempty(H),'No hold data');
 t=H.UT_s-H.UT_s(1);
 valid=H.CovarianceStatus=="VALID"&isfinite(H.Assisted3Sigma_arcsec);
