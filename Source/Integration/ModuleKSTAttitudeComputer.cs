@@ -47,7 +47,7 @@ namespace KerbalStarTracker
         private void ResetFilter()
         {
             controlSession++;filter=null;sensorEpoch=-1;lastSequence=0;ResetOpticalQueue();
-            fusedQ=estimatedBias=attitudeSigma=attitude3SigmaMax="--";lastLogUT=lastLogOpticalUT=double.NaN;lastLogValidity=null;
+            fusedQ=estimatedBias=attitudeSigma=attitude3SigmaMax="--";lastLogUT=lastLogOpticalUT=double.NaN;lastLogValidity=null;handEyeGuardStatus="--";
         }
         private void Update()
         {
@@ -59,10 +59,11 @@ namespace KerbalStarTracker
                 {
                     if(filter!=null)ResetFilter();
                     TickCalibration();
-                    if(calTarget==null&&Time.realtimeSinceStartup>=nextResolve){nextResolve=Time.realtimeSinceStartup+1;ResolveSensors();}
+                    TickGyroMountCalibration();
+                    if(calTarget==null&&handEyeCamera==null&&Time.realtimeSinceStartup>=nextResolve){nextResolve=Time.realtimeSinceStartup+1;ResolveSensors();}
                     fusionStatus="Off";return;
                 }
-                if(calTarget!=null)CancelCalibration("Calibration cancelled: MEKF enabled");
+                if(calTarget!=null||handEyeCamera!=null)CancelCalibration("Calibration cancelled: MEKF enabled");
                 if(!BindingsPresent()||Time.realtimeSinceStartup>=nextResolve)
                 {nextResolve=Time.realtimeSinceStartup+1;if(!ResolveSensors())return;}
                 if(gyro.NoiseSettings==null||!gyro.gyroEnabled||!gyro.LatestSampleValid)
@@ -76,7 +77,8 @@ namespace KerbalStarTracker
                 PollOpticalSources();
                 MekfState x=filter.Current;double now=Planetarium.GetUniversalTime();
                 double max3Sigma;
-                MekfValidity reason=filter.GetValidity(now,maxGyroAgeSeconds,out max3Sigma);
+                MekfValidity reason=OutputValidity(now,maxGyroAgeSeconds,out max3Sigma);
+                handEyeGuardStatus=(3*AutomaticMountGuardSigma()).ToString("F2",CultureInfo.InvariantCulture)+" arcsec (3 sigma)";
                 if(!GyroReady())reason=MekfValidity.GYRO_UNAVAILABLE;
                 bool valid=reason==MekfValidity.VALID;
                 if(x==null){fusionStatus=reason+" | "+filter.Status;fusedQ=estimatedBias=attitudeSigma=attitude3SigmaMax="--";return;}
@@ -124,6 +126,7 @@ namespace KerbalStarTracker
                 DrainGyro();
                 if(!filter.TryControlNavigation(ut,Math.Min(maxExtrapolationSeconds,maxGyroAgeSeconds),
                     accelerationSigmaDegS2*NavMath.RadPerDeg,maxPredicted3SigmaArcsec,deferPredictionGate,out nav,out reason))return false;
+                if(!ApplyControlMountGuard(nav,deferPredictionGate,maxPredicted3SigmaArcsec,out reason)){nav=null;return false;}
                 nav.SensorEpoch=sensorEpoch;nav.ComputerSession=controlSession;return true;
             }
             catch(Exception ex)
@@ -155,7 +158,7 @@ namespace KerbalStarTracker
             if(!filter.TryPredictAt(imageUT,maxExtrapolationSeconds,accelerationSigmaDegS2*NavMath.RadPerDeg,
                 out prediction,out extra)){reason="MEKF_NO_TIMESTAMPED_PREDICTION";return false;}
             // Mount uncertainty affects search windows for this camera only.
-            prior=MekfTrackingPrior.FromGyroState(TrackerMount.WithMountUncertainty(prediction,source.MountSigma),source.Mount,filter.LastOpticalUT,extra);
+            prior=MekfTrackingPrior.FromGyroState(TrackerMount.WithMountUncertainty(prediction,Math.Sqrt(source.MountSigma*source.MountSigma+AutomaticMountGuardSigma()*AutomaticMountGuardSigma())),source.Mount,filter.LastOpticalUT,extra);
             if(prior==null){reason="MEKF_INVALID_COVARIANCE";return false;}
             if(!NavMath.Finite(maxPrior3SigmaArcsec)||maxPrior3SigmaArcsec<=0||
                 prior.Max3SigmaArcsec>maxPrior3SigmaArcsec)
@@ -168,7 +171,7 @@ namespace KerbalStarTracker
         {
             gyroToGalaxy=new Q4(double.NaN,double.NaN,double.NaN,double.NaN);measurementUT=double.NaN;
             if(!fusionEnabled||filter==null||!GyroReady()||!(maxAgeSeconds>=0))return false;
-            if(!filter.IsUsable(Planetarium.GetUniversalTime(),Math.Min(maxAgeSeconds,maxGyroAgeSeconds)))return false;
+            double ignored;if(OutputValidity(Planetarium.GetUniversalTime(),Math.Min(maxAgeSeconds,maxGyroAgeSeconds),out ignored)!=MekfValidity.VALID)return false;
             MekfState x=filter.Current;if(x==null)return false;
             gyroToGalaxy=x.Q;measurementUT=x.UT;return true;
         }
@@ -181,12 +184,12 @@ namespace KerbalStarTracker
                 Directory.CreateDirectory(folder);
                 string file="KST_"+DateTime.UtcNow.ToString("yyyyMMdd_HHmmss_fff",CultureInfo.InvariantCulture)+"_"+GetInstanceID()+".mekf.csv";
                 log=new StreamWriter(Path.Combine(folder,file));logRows=0;
-                log.WriteLine("Epoch,UT_s,LastOpticalUT_s,OpticalAge_s,Qw,Qx,Qy,Qz,BiasX_deg_h,BiasY_deg_h,BiasZ_deg_h,SigmaX_arcsec,SigmaY_arcsec,SigmaZ_arcsec,BiasSigmaX_deg_h,BiasSigmaY_deg_h,BiasSigmaZ_deg_h,NIS,AcceptedOptical,Status,Valid,Attitude3SigmaMax_arcsec,Attitude3SigmaLimit_arcsec,ValidityReason");
+                log.WriteLine("Epoch,UT_s,LastOpticalUT_s,OpticalAge_s,Qw,Qx,Qy,Qz,BiasX_deg_h,BiasY_deg_h,BiasZ_deg_h,SigmaX_arcsec,SigmaY_arcsec,SigmaZ_arcsec,BiasSigmaX_deg_h,BiasSigmaY_deg_h,BiasSigmaZ_deg_h,NIS,AcceptedOptical,Status,Valid,Attitude3SigmaMax_arcsec,Attitude3SigmaLimit_arcsec,ValidityReason,AutoMountGuardSigma_arcsec,RawAttitude3SigmaMax_arcsec");
             }
             Q4 q=x.Q;V3 b=x.Bias*(3600/NavMath.RadPerDeg);double sa=3600/NavMath.RadPerDeg;
             log.WriteLine(string.Join(",",new[]{sensorEpoch.ToString(),Num(x.UT),Num(filter.LastOpticalUT),Num(x.UT-filter.LastOpticalUT),
                 Num(q.W),Num(q.X),Num(q.Y),Num(q.Z),Num(b.X),Num(b.Y),Num(b.Z),Num(x.Sigma(0)*sa),Num(x.Sigma(1)*sa),Num(x.Sigma(2)*sa),
-                Num(x.Sigma(3)*sa),Num(x.Sigma(4)*sa),Num(x.Sigma(5)*sa),Num(filter.LastNis),filter.AcceptedOptical.ToString(),filter.Status,valid?"1":"0",Num(max3Sigma),Num(maxAttitude3SigmaArcsec),reason.ToString()}));
+                Num(x.Sigma(3)*sa),Num(x.Sigma(4)*sa),Num(x.Sigma(5)*sa),Num(filter.LastNis),filter.AcceptedOptical.ToString(),filter.Status,valid?"1":"0",Num(max3Sigma),Num(maxAttitude3SigmaArcsec),reason.ToString(),Num(AutomaticMountGuardSigma()),Num(x.Attitude3SigmaMaxArcsec())}));
             if(++logRows%50==0)log.Flush();
         }
         private void CloseLog(){if(log!=null){log.Dispose();log=null;}}

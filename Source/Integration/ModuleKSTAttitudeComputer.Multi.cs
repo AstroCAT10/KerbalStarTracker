@@ -28,7 +28,7 @@ namespace KerbalStarTracker
             public double MountSigma;
             public double[,] R;
             public int Id,Accepted,Rejected;
-            public bool Reference;
+            public bool Reference,AutomaticMount,PreflightMount;
             public double Seen=double.NaN,AcceptedUT=double.NaN;
             public string Result="Waiting";
         }
@@ -71,10 +71,47 @@ namespace KerbalStarTracker
             else if(refs!=1)reference=null;
             return true;
         }
-        private Q4 ReferenceMount()
+        private static ModuleKSTPreflightAlignment PreflightModule(ModuleKSTOpticalTracker camera)
         {
-            Quaternion q=Quaternion.Euler(gyroToCameraEuler); // constant configuration, NOT spacecraft attitude
-            return new Q4(q.w,q.x,q.y,q.z).Unit();
+            ModuleKSTPreflightAlignment found=null;
+            foreach(PartModule m in camera.part.Modules)
+            {
+                var p=m as ModuleKSTPreflightAlignment;
+                if(p==null)continue;
+                if(found!=null)return null; // duplicate module is invalid
+                found=p;
+            }
+            return found;
+        }
+        private static bool TryPreflightMount(ModuleKSTGyroscope g,ModuleKSTOpticalTracker c,out MountPrior prior)
+        {
+            prior=null;var p=PreflightModule(c);
+            return p!=null&&p.preflightUseForNavigation&&p.TryReadFlight(g,c,out prior);
+        }
+        private static string PreflightKey(ModuleKSTGyroscope g,ModuleKSTOpticalTracker r)
+        {
+            if(!string.IsNullOrEmpty(r.automaticGyroMountKey))return "";
+            MountPrior prior;
+            if(TryPreflightMount(g,r,out prior))
+                return "|PREFLIGHT|"+prior.Id+"|"+Num(prior.Mount.W)+"|"+Num(prior.Mount.X)+"|"+
+                    Num(prior.Mount.Y)+"|"+Num(prior.Mount.Z)+"|"+Num(prior.SigmaArcsec);
+            var p=PreflightModule(r);
+            return p!=null&&p.preflightUseForNavigation?"|PREFLIGHT_INVALID":"";
+        }
+        private bool TryReferenceMount(ModuleKSTGyroscope g,ModuleKSTOpticalTracker r,out Q4 mount,out double sigma)
+        {
+            mount=new Q4();sigma=0;
+            if(TryDirectGyroMount(g,r,out mount,out sigma))return true;
+            // A stale automatic calibration is never silently replaced by a zero Euler mount.
+            if(!string.IsNullOrEmpty(r.automaticGyroMountKey))return false;
+            MountPrior prior;
+            if(TryPreflightMount(g,r,out prior))
+            {mount=prior.Mount;sigma=Math.Max(Math.Max(.01,handEyeMountSigmaFloor_arcsec),prior.SigmaArcsec);return true;}
+            var p=PreflightModule(r);
+            if(p!=null&&p.preflightUseForNavigation)return false; // no silent manual fallback
+            if(g.part!=r.part&&!allowManualSeparateGyroMount)return false;
+            Quaternion q=Quaternion.Euler(gyroToCameraEuler); // static configuration only
+            mount=new Q4(q.w,q.x,q.y,q.z).Unit();return true;
         }
         private static string VecKey(Vector3 v){return Num(v.x)+":"+Num(v.y)+":"+Num(v.z);}
         private static string CameraKey(ModuleKSTOpticalTracker c)
@@ -85,7 +122,8 @@ namespace KerbalStarTracker
         private string MountKey(ModuleKSTGyroscope g,ModuleKSTOpticalTracker r,ModuleKSTOpticalTracker c)
         {
             return "KSTMountV1|"+g.part.flightID+"|"+g.gyroTransformName+"|"+VecKey(g.gyroBoresightEuler)+"|"+
-                VecKey(gyroToCameraEuler)+"|"+CameraKey(r)+"|"+CameraKey(c);
+                VecKey(gyroToCameraEuler)+"|"+CameraKey(r)+"|"+CameraKey(c)+
+                (string.IsNullOrEmpty(r.automaticGyroMountKey)?"":"|AUTO|"+r.automaticGyroMountKey+"|"+r.automaticGyroMountQuaternion+"|"+Num(r.automaticGyroMountSigma_arcsec))+PreflightKey(g,r);
         }
         private static bool SameCatalog(ModuleKSTOpticalTracker a,ModuleKSTOpticalTracker b)
         {return string.Equals(a.patternIndexRelativePath,b.patternIndexRelativePath,StringComparison.Ordinal);}
@@ -110,22 +148,43 @@ namespace KerbalStarTracker
                 fusionStatus=trackerSources;return false;
             }
             string key=g.GetInstanceID()+"|"+r.GetInstanceID()+"|"+MountKey(g,r,r)+"|"+
-                Num(opticalCrossAxisSigma_arcsec)+"|"+Num(opticalRollSigma_arcsec)+"|"+Num(secondaryMountSigmaFloor_arcsec);
+                Num(opticalCrossAxisSigma_arcsec)+"|"+Num(opticalRollSigma_arcsec)+"|"+Num(secondaryMountSigmaFloor_arcsec)+"|"+allowManualSeparateGyroMount+"|"+Num(handEyeMountSigmaFloor_arcsec);
+            Q4 referenceMount;double referenceSigma;bool referenceKnown=TryReferenceMount(g,r,out referenceMount,out referenceSigma);
+            MountPrior referencePrior;
+            bool referenceUsesPrior=referenceKnown&&string.IsNullOrEmpty(r.automaticGyroMountKey)&&TryPreflightMount(g,r,out referencePrior);
             var next=new List<OpticalSource>();
             foreach(var c in cams)
             {
                 key+=";"+c.GetInstanceID()+"|"+CameraKey(c)+"|"+c.fusionReference+"|"+c.fusionMountKey+"|"+
-                    c.fusionMountQuaternion+"|"+Num(c.fusionMountScatter_arcsec);
+                    c.fusionMountQuaternion+"|"+Num(c.fusionMountScatter_arcsec)+"|"+c.automaticGyroMountKey+"|"+
+                    c.automaticGyroMountQuaternion+"|"+Num(c.automaticGyroMountSigma_arcsec);
                 bool primary=c==r;Q4 m;double sigma=0;
-                if(primary){m=ReferenceMount();c.fusionMountStatus="Reference: configured gyro mount";}
-                else if(!SameCatalog(c,r)||!c.TryReadMount(MountKey(g,r,c),out m))
+                if(!primary&&!SameCatalog(c,r)){c.fusionMountStatus="Catalog differs from reference";c.fusionSourceStatus="Excluded";continue;}
+                if(TryDirectGyroMount(g,c,out m,out sigma))
+                {
+                    c.fusionMountStatus=(primary?"Reference: ":"")+"Automatic gyro mount";
+                    c.automaticGyroMountStatus="Calibrated; sigma "+sigma.ToString("F2",CultureInfo.InvariantCulture)+" arcsec";
+                }
+                else if(!string.IsNullOrEmpty(c.automaticGyroMountKey))
+                {
+                    c.fusionMountStatus="Automatic mount stale / invalid";
+                    c.automaticGyroMountStatus="Recalibrate gyro mounting";c.fusionSourceStatus="Excluded";continue;
+                }
+                else if(primary)
+                {
+                    if(!referenceKnown){c.fusionMountStatus="Automatic gyro calibration required";c.fusionSourceStatus="Excluded";continue;}
+                    m=referenceMount;sigma=referenceSigma;c.fusionMountStatus=referenceUsesPrior?"Reference: preflight estimate; sigma "+Num(sigma)+" arcsec":"Reference: configured gyro mount";
+                }
+                else if(!referenceKnown||!SameCatalog(c,r)||!c.TryReadMount(MountKey(g,r,c),out m))
                 {c.fusionMountStatus="Uncalibrated / mount changed";c.fusionSourceStatus="Excluded";continue;}
                 else
                 {
-                    sigma=Math.Max(Math.Max(.01,secondaryMountSigmaFloor_arcsec),c.fusionMountScatter_arcsec);
-                    c.fusionMountStatus="Calibrated; scatter "+c.fusionMountScatter_arcsec.ToString("F2",CultureInfo.InvariantCulture)+" arcsec";
+                    double relative=Math.Max(Math.Max(.01,secondaryMountSigmaFloor_arcsec),c.fusionMountScatter_arcsec);
+                    sigma=Math.Sqrt(referenceSigma*referenceSigma+relative*relative);
+                    c.fusionMountStatus="Calibrated relative mount; sigma "+sigma.ToString("F2",CultureInfo.InvariantCulture)+" arcsec";
                 }
-                var s=new OpticalSource{Camera=c,Reference=primary,Mount=m,MountSigma=sigma,Id=next.Count+1};
+                bool automatic=!string.IsNullOrEmpty(c.automaticGyroMountKey)||referenceUsesPrior||(!primary&&!string.IsNullOrEmpty(r.automaticGyroMountKey));
+                var s=new OpticalSource{Camera=c,Reference=primary,AutomaticMount=automatic,PreflightMount=referenceUsesPrior&&string.IsNullOrEmpty(c.automaticGyroMountKey),Mount=m,MountSigma=sigma,Id=next.Count+1};
                 s.R=KSTMekf.OpticalCovariance(m,Math.Sqrt(opticalCrossAxisSigma_arcsec*opticalCrossAxisSigma_arcsec+sigma*sigma),
                     Math.Sqrt(opticalRollSigma_arcsec*opticalRollSigma_arcsec+sigma*sigma));
                 next.Add(s);
@@ -134,7 +193,8 @@ namespace KerbalStarTracker
             {
                 ResetFilter();sources.Clear();sources.AddRange(next);bindingKey=key;gyro=g;boundPartCount=vessel.parts.Count;boundVessel=vessel;
             }
-            trackerSources=sources.Count+"/"+cams.Count+" calibrated | 1 gyro";
+            trackerSources=sources.Count+"/"+cams.Count+" mounted | 1 gyro"+(referenceUsesPrior?" | preflight":"");
+            if(sources.Count==0)fusionStatus="No calibrated tracker | calibrate gyro mounting";
             return sources.Count>0;
         }
         private void ResetOpticalQueue()
@@ -188,7 +248,7 @@ namespace KerbalStarTracker
                 s.Camera.fusionSourceStatus=(s.Reference?"REF ":"SEC ")+s.Result+" | accepted "+s.Accepted+
                     " rejected "+s.Rejected+" | "+(NavMath.Finite(age)?age.ToString("F1",CultureInfo.InvariantCulture)+" s ago":"no accepted frame");
             }
-            trackerSources=recent+"/"+sources.Count+" recent | "+sources.Count+" calibrated";
+            trackerSources=recent+"/"+sources.Count+" recent | "+sources.Count+" mounted";
         }
         private void WriteSourceLog(PendingOptical p,double now,string result)
         {
@@ -196,14 +256,14 @@ namespace KerbalStarTracker
             {
                 string dir=Path.Combine(KSPUtil.ApplicationRootPath,"Screenshots","KerbalStarTracker");Directory.CreateDirectory(dir);
                 sourceLog=new StreamWriter(Path.Combine(dir,"KST_"+DateTime.UtcNow.ToString("yyyyMMdd_HHmmss_fff",CultureInfo.InvariantCulture)+"_"+GetInstanceID()+".multitracker.csv"));
-                sourceLog.WriteLine("Session,Epoch,ResetSerial,SourceID,PartFlightID,Role,AcquisitionUT_s,ArrivalUT_s,Age_s,Result,NIS,Replayed,AcceptedOptical,LastOpticalUT_s,SourceAccepted,SourceRejected,OpticalMode,Matched,FitRMS_arcsec,MountSigma_arcsec,Qw,Qx,Qy,Qz");
+                sourceLog.WriteLine("Session,Epoch,ResetSerial,SourceID,PartFlightID,Role,AcquisitionUT_s,ArrivalUT_s,Age_s,Result,NIS,Replayed,AcceptedOptical,LastOpticalUT_s,SourceAccepted,SourceRejected,OpticalMode,Matched,FitRMS_arcsec,MountSigma_arcsec,Qw,Qx,Qy,Qz,MountSource");
             }
             var s=p.Source;
             bool attempted=result!="OPTICAL_QUEUE_EXPIRED"&&result!="OPTICAL_QUEUE_OVERFLOW";
             sourceLog.WriteLine(string.Join(",",new[]{controlSession.ToString(),sensorEpoch.ToString(),filter.ResetSerial.ToString(),s.Id.ToString(),s.Camera.part.flightID.ToString(),s.Reference?"REF":"SEC",
                 Num(p.UT),Num(now),Num(now-p.UT),result,Num(attempted?filter.LastNis:double.NaN),
                 (attempted?filter.LastReplayCount:0).ToString(),filter.AcceptedOptical.ToString(),Num(filter.LastOpticalUT),s.Accepted.ToString(),s.Rejected.ToString(),p.Mode,p.Matched.ToString(),Num(p.RMS),Num(s.MountSigma),
-                Num(p.Q.W),Num(p.Q.X),Num(p.Q.Y),Num(p.Q.Z)}));
+                Num(p.Q.W),Num(p.Q.X),Num(p.Q.Y),Num(p.Q.Z),s.PreflightMount?"PREFLIGHT":s.AutomaticMount?"CALIBRATED":"CONFIGURED"}));
             sourceLog.Flush();
         }
         private void CloseSourceLog(){if(sourceLog!=null){sourceLog.Dispose();sourceLog=null;}}
@@ -221,7 +281,7 @@ namespace KerbalStarTracker
         private readonly List<GyroSample> calRates=new List<GyroSample>();
         public void SelectFusionReference(ModuleKSTOpticalTracker camera)
         {
-            if(fusionEnabled||calTarget!=null){camera.fusionMountStatus="Turn MEKF off and cancel calibration first";return;}
+            if(fusionEnabled||calTarget!=null||handEyeCamera!=null){camera.fusionMountStatus="Turn MEKF off and cancel calibration first";return;}
             ModuleKSTGyroscope g;ModuleKSTOpticalTracker r;List<ModuleKSTOpticalTracker> cams;
             if(!ScanHardware(out g,out cams,out r)||!cams.Contains(camera))return;
             foreach(var c in cams)c.fusionReference=c==camera;
@@ -229,10 +289,15 @@ namespace KerbalStarTracker
         }
         public void StartMountCalibration(ModuleKSTOpticalTracker camera)
         {
-            if(fusionEnabled||calTarget!=null){camera.fusionMountStatus="MEKF must be off; finish/cancel other calibration";return;}
+            if(fusionEnabled||calTarget!=null||handEyeCamera!=null){camera.fusionMountStatus="MEKF must be off; finish/cancel other calibration";return;}
             ModuleKSTGyroscope g;ModuleKSTOpticalTracker r;List<ModuleKSTOpticalTracker> cams;
             if(!ScanHardware(out g,out cams,out r)||r==null||r==camera||!cams.Contains(camera)||!SameCatalog(camera,r))
             {camera.fusionMountStatus="Select other reference; use same catalog";return;}
+            Q4 knownReference;double knownSigma;
+            if(!TryReferenceMount(g,r,out knownReference,out knownSigma))
+            {camera.fusionMountStatus="Calibrate reference gyro mounting first";return;}
+            if(!string.IsNullOrEmpty(camera.automaticGyroMountKey))
+            {camera.fusionMountStatus="Clear automatic mount before relative calibration";return;}
             if(!r.CanMountSample()||!camera.CanMountSample()||!g.gyroEnabled||!g.LatestSampleValid)
             {camera.fusionMountStatus="Open both camera panels; enable gyro";return;}
             calTarget=camera;calReference=r;calGyro=g;calKey=MountKey(g,r,camera);calEpoch=g.Epoch;
@@ -244,6 +309,7 @@ namespace KerbalStarTracker
         public void CancelMountCalibration(){CancelCalibration("Cancelled");}
         private void CancelCalibration(string why)
         {
+            CancelGyroMountCalibration(why);
             if(calTarget==null&&calReference==null)return;
             if(calTarget!=null){calTarget.fusionMountStatus=why;calTarget.EndMountSampling();}
             if(calReference!=null)calReference.EndMountSampling();
@@ -253,9 +319,10 @@ namespace KerbalStarTracker
         private void TickCalibration()
         {
             if(calTarget==null)return;
+            Q4 knownReference;double knownSigma;
             if(calReference==null||calGyro==null||calGyro.vessel!=vessel||!calTarget.MountSamplingActive||!calReference.MountSamplingActive||
                 !calReference.fusionReference||!calGyro.gyroEnabled||!calGyro.LatestSampleValid||calGyro.Epoch!=calEpoch||
-                MountKey(calGyro,calReference,calTarget)!=calKey)
+                MountKey(calGyro,calReference,calTarget)!=calKey||!TryReferenceMount(calGyro,calReference,out knownReference,out knownSigma))
             {CancelCalibration("Calibration interrupted / configuration changed");return;}
             if(Time.realtimeSinceStartup-calWallStart>Math.Max(10,mountCalibrationTimeoutSeconds))
             {CancelCalibration("Calibration timed out; check clear sky and cadence");return;}
@@ -275,7 +342,7 @@ namespace KerbalStarTracker
                 (!NavMath.Finite(calRefSeen)||ut>calRefSeen+1e-6)&&mode!="MEKF_TRACKING"&&matched>=mountCalibrationMinMatches&&NavMath.Finite(rms)&&rms<=mountCalibrationMaxFitRms_arcsec)
             {
                 calRefSeen=ut;
-                calRefs.Add(new TimedAttitude(ut,TrackerMount.GyroToInertial(q,ReferenceMount())));
+                calRefs.Add(new TimedAttitude(ut,TrackerMount.GyroToInertial(q,knownReference)));
                 if(calRefs.Count>64)calRefs.RemoveAt(0);
             }
             if(calTarget.TryGetFusionSample(age,out q,out ut,out mode,out matched,out rms)&&ut>=calStart&&
