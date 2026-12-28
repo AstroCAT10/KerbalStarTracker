@@ -99,10 +99,25 @@ namespace KerbalStarTracker.Core
         public bool TryPredict(ControlNavigation n,double alignmentSeconds,
             double scale,double maxAccelerationRadS2,out AccelerationPrediction result,out string reason)
         {
+            return TryPredictWithDisturbance(n,alignmentSeconds,scale,maxAccelerationRadS2,
+                maxAccelerationRadS2,new V3(),out result,out reason);
+        }
+
+        // Generalized predictor. The independently observed residual is
+        // locally constant across the short gyro integration/extrapolation
+        // horizon. Wheel commands retain their own aligned history.
+        // The caller validates disturbance freshness, model agreement and
+        // transition guards. No residual is ever recorded in wheel history.
+        public bool TryPredictWithDisturbance(ControlNavigation n,double alignmentSeconds,
+            double scale,double maxWheelAccelerationRadS2,double maxAccelerationRadS2,V3 disturbance,
+            out AccelerationPrediction result,out string reason)
+        {
             result=null;reason="BAD_MODEL_SETTINGS";
             if(n==null||!NavMath.Finite(alignmentSeconds)||Math.Abs(alignmentSeconds)>.06||
                 !NavMath.Finite(scale)||scale<0||scale>1.5||
-                !NavMath.Finite(maxAccelerationRadS2)||maxAccelerationRadS2<=0)return false;
+                !NavMath.Finite(maxWheelAccelerationRadS2)||maxWheelAccelerationRadS2<=0||
+                !NavMath.Finite(maxAccelerationRadS2)||maxAccelerationRadS2<=0||
+                !NavMath.Finite(disturbance))return false;
             double s=n.SampleStartUT,e=n.SampleUT,t=n.UT,T=e-s,h=t-e;
             reason="BAD_INTERVAL";
             if(!NavMath.Finite(s)||!NavMath.Finite(e)||!NavMath.Finite(t)||
@@ -132,11 +147,14 @@ namespace KerbalStarTracker.Core
                 if(l>=t)break;
                 if(j<last&&issues[j+1].UT-issues[j].UT>MaxGap+Eps)
                 {reason="COMMAND_HISTORY_GAP";return false;}
-                V3 a=issues[j].Acceleration*scale;
-                // B*u must remain plausible. Faulty history falls back to the
-                // original predictor; do not invent or clip the acceleration.
-                if(!NavMath.Finite(a)||Math.Sqrt(a.Norm2)>maxAccelerationRadS2)
+                V3 wheel=issues[j].Acceleration*scale;
+                // Check wheel AND net independently. Cancellation must not
+                // mask invalid wheel history or excessive net acceleration.
+                if(!NavMath.Finite(wheel)||Math.Sqrt(wheel.Norm2)>maxWheelAccelerationRadS2)
                 {reason="ACCELERATION_BOUND";return false;}
+                V3 a=wheel+disturbance;
+                if(!NavMath.Finite(a)||Math.Sqrt(a.Norm2)>maxAccelerationRadS2)
+                {reason="NET_ACCELERATION_BOUND";return false;}
                 if(Math.Min(r,t)>Math.Max(l,s))peakAcceleration=Math.Max(peakAcceleration,Math.Sqrt(a.Norm2));
                 // Recover rate at gyro interval END from its measured mean:
                 // integral_s^e ((tau-s)/T)*alpha(tau) d tau.

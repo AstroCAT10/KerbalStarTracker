@@ -249,6 +249,7 @@ namespace KerbalStarTracker
                 // automatically continue. Log each attempt with the decision.
                 bool extend=!fit.Success&&DriveCheckpointCanExtend(fit,now);
                 string action=fit.Success?"ACCEPT":extend?"EXTEND":"REJECT";
+                PlannerCheckpoint(fit,action);
                 if(handEyeLog)try{WriteHandEyeLog(fit,handEyeSnapshot,action);}catch(Exception ex){Debug.LogWarning("[KST hand-eye] Log error: "+ex.Message);}
                 handEyeSnapshot=null;
                 handEyeQuality=string.Format(CultureInfo.InvariantCulture,"Fit {0:F1} / validation {1:F1} / mount sigma {2:F1} arcsec | axis {3:F3}",
@@ -309,7 +310,7 @@ namespace KerbalStarTracker
                             for(int i=0;i<pair.SliceCount;i++){var s=pair.Slice(i);total+=s.Dt*Math.Sqrt(s.Rate.Norm2)/NavMath.RadPerDeg;}
                             // Exclude wrap/aliasing and very long integrated turns.
                             double net=Math.Sqrt(NavMath.Log(pair.OpticalDelta).Norm2)/NavMath.RadPerDeg;
-                            if(total<=120&&(!driveSession||net>=.85*handEyeDriveRate_deg_s*dt))
+                            if(total<=120&&(!driveSession||net>=.85*DriveLegRateDegS()*dt))
                             {
                                 handEyePairs.Add(pair);
                                 if(driveSession)DrivePairAccepted(now);

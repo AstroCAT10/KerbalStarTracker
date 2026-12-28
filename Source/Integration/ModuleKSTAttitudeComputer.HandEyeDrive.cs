@@ -106,6 +106,7 @@ namespace KerbalStarTracker
             driveRate=latest.Rate;driveLastSampleUT=latest.EndUT;driveLastTick=now;
             driveLastOpticalUT=double.NaN;driveFitOnStop=false;driveBrakeReason="";
             driveLegUT=now;driveCollectUT=double.NaN;SetDrivePhase(DrivePhase.Wait,now);
+            BeginPlannerSession();
             driveVessel.OnFlyByWire+=FlyMountDrive;
             handEyeDriveStatus="Waiting for independent optical acquisition";
         }
@@ -129,8 +130,7 @@ namespace KerbalStarTracker
         // different axis across a 12-interval pattern.
         private V3 DriveTarget()
         {
-            int i=handEyePairs.Count%6;
-            return DriveAxisVector(i/2)*(DriveSign()*handEyeDriveRate_deg_s*NavMath.RadPerDeg);
+            return DriveAxisVector(DriveLegAxis())*(DriveSign()*DriveLegRateDegS()*NavMath.RadPerDeg);
         }
         private int DriveSign()
         {
@@ -147,6 +147,7 @@ namespace KerbalStarTracker
         }
         private void StartDriveLeg(double now)
         {
+            PreparePlannerLeg(now);
             handEyeAnchor=null;driveCollectUT=double.NaN;
             driveLegUT=now;SetDrivePhase(DrivePhase.Ramp,now);
         }
@@ -171,6 +172,7 @@ namespace KerbalStarTracker
         {
             if(driveSession)
             {
+                EndPlannerSession(why);
                 ReleaseMountDrive(why);driveSession=false;drivePlan=null;driveResumeAfterFit=false;
             }
         }
@@ -187,6 +189,7 @@ namespace KerbalStarTracker
         {
             if(!driveSession||drivePhase!=DrivePhase.Collect)return;
             int count=handEyePairs.Count;
+            PlannerPairAccepted(now);
             if(count>=driveNextCheckpoint)
             {
                 // Only intermediate automatic checkpoints may resume. A user
@@ -374,7 +377,7 @@ namespace KerbalStarTracker
                     if(largest>handEyeDriveMaxCommand)command=command*(handEyeDriveMaxCommand/largest);
                     if(drivePhase==DrivePhase.Ramp||drivePhase==DrivePhase.Collect)
                         handEyeDriveStatus=string.Format(CultureInfo.InvariantCulture,"{0}: leg {1}/{2}, gyro {3}{4}",
-                           drivePhase,handEyePairs.Count+1,driveNextCheckpoint,"XYZ"[(handEyePairs.Count%6)/2],DriveSign()>0?"+":"-");
+                           drivePhase,handEyePairs.Count+1,driveNextCheckpoint,"XYZ"[DriveLegAxis()],DriveSign()>0?"+":"-");
                     handEyeDriveRateStatus=string.Format(CultureInfo.InvariantCulture,
                         "{0:F2} deg/s / {1:F2} deg/s",Math.Sqrt(target.Norm2)/NavMath.RadPerDeg,errDeg);
                 }

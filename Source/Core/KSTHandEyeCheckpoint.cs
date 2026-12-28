@@ -16,10 +16,10 @@ namespace KerbalStarTracker.Core
             Adaptive=adaptive;
             First=adaptive?first:fixedCount;
             Maximum=adaptive?maximum:fixedCount;
-            if (First < (adaptive ? 12 : 16) || Maximum < First || Maximum > 64 ||
-                First % 4 != 0 || Maximum % 4 != 0 ||
-                (adaptive && (First % Step != 0 || Maximum % Step != 0)) ||
-                First - First / 4 < minimumTraining || First / 4 < minimumValidation)
+            if(First<(adaptive?12:16)||Maximum<First||Maximum>64||
+                First%4!=0||Maximum%4!=0||
+                (adaptive&&(First%Step!=0||Maximum%Step!=0))||
+                First-First/4<minimumTraining||First/4<minimumValidation)
                 throw new ArgumentException("Invalid hand-eye checkpoint counts");
         }
         public int Next(int completed)
