@@ -2,7 +2,7 @@ function KST_plot_net_prediction(controlFile)
 % Compare legacy wheel-only and net disturbance-aware predictions.
 % The logged quaternions/rates are estimates, not game-truth validation.
 if nargin<1 || isempty(controlFile)
-    [f,p]=uigetfile('*.control.csv','Select net prediction controller log');
+    [f,p]=uigetfile('D:\Steam\steamapps\common\Kerbal Space Program\Screenshots\KerbalStarTracker\*.control.csv','Select net prediction controller log');
     if isequal(f,0),return;end
     controlFile=fullfile(p,f);
 end

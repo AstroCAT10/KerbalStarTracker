@@ -12,7 +12,7 @@ namespace KerbalStarTracker.Core
         // gyro interval endpoint; FutureRateCorrection extrapolates to control UT.
         public V3 EndRateCorrection,FutureRateCorrection,RotationCorrection;
         public V3 ControlRateCorrection {get{return EndRateCorrection+FutureRateCorrection;}}
-        public double CorrectionArcsec,PeakAccelerationRadS2;
+        public double CorrectionArcsec,PeakAccelerationRadS2,PeakWheelAccelerationRadS2;
     }
 
     // A feedback-only selection; never writes to the shared navigation
@@ -139,7 +139,7 @@ namespace KerbalStarTracker.Core
             reason="COMMAND_HISTORY_WARMUP";
             if(first<0)return false;
 
-            V3 endCorrection=new V3(),futureRate=new V3(),futureRotation=new V3();double peakAcceleration=0;
+            V3 endCorrection=new V3(),futureRate=new V3(),futureRotation=new V3();double peakAcceleration=0,peakWheelAcceleration=0;
             for(int j=first;j<=last;j++)
             {
                 double l=issues[j].UT+alignmentSeconds;
@@ -155,7 +155,11 @@ namespace KerbalStarTracker.Core
                 V3 a=wheel+disturbance;
                 if(!NavMath.Finite(a)||Math.Sqrt(a.Norm2)>maxAccelerationRadS2)
                 {reason="NET_ACCELERATION_BOUND";return false;}
-                if(Math.Min(r,t)>Math.Max(l,s))peakAcceleration=Math.Max(peakAcceleration,Math.Sqrt(a.Norm2));
+                if(Math.Min(r,t)>Math.Max(l,s))
+                {
+                    peakAcceleration=Math.Max(peakAcceleration,Math.Sqrt(a.Norm2));
+                    peakWheelAcceleration=Math.Max(peakWheelAcceleration,Math.Sqrt(wheel.Norm2));
+                }
                 // Recover rate at gyro interval END from its measured mean:
                 // integral_s^e ((tau-s)/T)*alpha(tau) d tau.
                 double lo=Math.Max(l,s),hi=Math.Min(r,e);
@@ -186,7 +190,7 @@ namespace KerbalStarTracker.Core
             {
                 Q4 q=(n.SampleAttitude*NavMath.Exp(n.Rate*h+correction)).Unit();
                 result=new AccelerationPrediction{Attitude=q,EndRateCorrection=endCorrection,
-                    FutureRateCorrection=futureRate,RotationCorrection=correction,PeakAccelerationRadS2=peakAcceleration,CorrectionArcsec=Q4.DistanceDeg(n.Attitude,q)*3600};
+                    FutureRateCorrection=futureRate,RotationCorrection=correction,PeakAccelerationRadS2=peakAcceleration,PeakWheelAccelerationRadS2=peakWheelAcceleration,CorrectionArcsec=Q4.DistanceDeg(n.Attitude,q)*3600};
                 if(!NavMath.Finite(result.CorrectionArcsec))
                 {result=null;reason="NONFINITE_PREDICTION";return false;}
                 reason="VALID";return true;

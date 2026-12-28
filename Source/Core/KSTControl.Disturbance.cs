@@ -25,6 +25,7 @@ namespace KerbalStarTracker.Core
         public string Status="WARMUP";
         public double SampleUT=double.NaN, Window=double.NaN;
         public V3 MeasuredAcceleration, WheelAcceleration, Residual, Estimate;
+        public DisturbanceUncertainty Uncertainty;
     }
 
     public sealed class DisturbanceObserver
@@ -43,12 +44,13 @@ namespace KerbalStarTracker.Core
         private double lastWindow=double.NaN;
         private bool limited;
         private bool ready;
+        private readonly DisturbanceUncertaintyHistory uncertainty=new DisturbanceUncertaintyHistory();
 
         private void ResetSamples()
         {
             baseline=null;lastSequence=long.MinValue;lastSampleEnd=lastUpdate=double.NaN;
             estimate=measured=wheel=residual=new V3();
-            lastWindow=double.NaN;limited=ready=false;
+            lastWindow=double.NaN;limited=ready=false;uncertainty.Clear();
         }
         public void Clear(){history.Clear();ResetSamples();}
 
@@ -107,7 +109,7 @@ namespace KerbalStarTracker.Core
             bool valid=ready&&NavMath.Finite(lastUpdate)&&now-lastUpdate>=-Eps&&now-lastUpdate<=MaxAge;
             return new DisturbanceEstimate{Valid=valid,Updated=updated,Limited=limited,Status=status,
                 SampleUT=lastUpdate,Window=lastWindow,MeasuredAcceleration=measured,WheelAcceleration=wheel,
-                Residual=residual,Estimate=estimate};
+                Residual=residual,Estimate=estimate,Uncertainty=uncertainty.Snapshot()};
         }
         private DisturbanceEstimate Reject(double now,string status)
         {ResetSamples();return Snapshot(now,status);}
@@ -118,7 +120,9 @@ namespace KerbalStarTracker.Core
         {
             return new ControlNavigation{SampleStartUT=n.SampleStartUT,SampleUT=n.SampleUT,
                 MeasuredRate=n.MeasuredRate,Sequence=n.Sequence,SensorEpoch=n.SensorEpoch,
-                ComputerSession=n.ComputerSession,FilterResetSerial=n.FilterResetSerial};
+                ComputerSession=n.ComputerSession,FilterResetSerial=n.FilterResetSerial,
+                GyroArwRadSqrtS=n.GyroArwRadSqrtS,GyroLsbRadS=n.GyroLsbRadS,
+                GyroBiasWalkRadSPerSqrtS=n.GyroBiasWalkRadSPerSqrtS};
         }
 
         public DisturbanceEstimate Update(ControlNavigation n,DisturbanceSettings cfg)
@@ -166,10 +170,12 @@ namespace KerbalStarTracker.Core
             if(mag>4*cfg.MaxEstimate)return Reject(t,"RESIDUAL_OUTLIER");
             limited=mag>cfg.MaxEstimate;
             V3 bounded=limited?raw*(cfg.MaxEstimate/mag):raw;
-            V3 change=(bounded-estimate)*(1-Math.Exp(-dt/cfg.Tau));
+            double decay=Math.Exp(-dt/cfg.Tau);
+            V3 change=(bounded-estimate)*(1-decay);
             double delta=Math.Sqrt(change.Norm2), slew=cfg.MaxSlew*dt;
             if(delta>slew){change=change*(slew/delta);limited=true;}
             estimate=estimate+change;
+            uncertainty.Update(baseline,n,dt,decay,model,raw-estimate,limited);
             ready=true;lastUpdate=e;lastWindow=dt;measured=observed;wheel=model;residual=raw;
             baseline=CopySample(n);
             return Snapshot(t,"UPDATED",true);

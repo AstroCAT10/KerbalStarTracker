@@ -2,7 +2,7 @@ function KST_plot_disturbance_rejection(controlFile)
 % Disturbance estimates and candidate/applied wheel commands; no truth needed.
 % Pass a new .control.csv file or use the interactive picker.
 if nargin<1 || isempty(controlFile)
-    [f,p]=uigetfile('*.control.csv','Select disturbance rejection controller log');
+    [f,p]=uigetfile('D:\Steam\steamapps\common\Kerbal Space Program\Screenshots\KerbalStarTracker\*.control.csv','Select disturbance rejection controller log');
     if isequal(f,0),return;end
     controlFile=fullfile(p,f);
 end

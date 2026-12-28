@@ -109,7 +109,7 @@ namespace KerbalStarTracker
                 throw new ArgumentException("Invalid node control settings");
             return new ControlSettings(attitudeGain,rateGain,maxSlewRate_deg_s,maxAcceleration_deg_s2,maxCommand);
         }
-        private ManeuverNodeGuidance BuildNodePlan(ControlNavigation n,ControlSettings cfg,KspManeuverSource source=null)
+        private ManeuverNodeGuidance BuildNodePlan(ControlNavigation n,ControlSettings cfg,KspManeuverSource source=null,V3? commandedBurnGalaxy=null)
         {
             // Reserve at least the readiness dwell in addition to capture.
             return new ManeuverNodeGuidance(source??new KspManeuverSource(vessel),n.UT,n.Attitude,GetOrbitMount(),
@@ -117,7 +117,7 @@ namespace KerbalStarTracker
                 cfg.MaxRate*guidanceRateFraction,cfg.MaxAcceleration*guidanceAccelerationFraction,
                 Math.Max(nodeMinReadyLeadSeconds,nodeReadyDwellSeconds),nodeMinDeltaV_m_s,
                 nodeEditTimeTolerance_s,nodeEditDeltaVTolerance_m_s,nodeVectorDriftTolerance_deg,
-                nodeVectorMagnitudeTolerance_m_s,nodeVectorMagnitudeRelativeTolerance);
+                nodeVectorMagnitudeTolerance_m_s,nodeVectorMagnitudeRelativeTolerance,commandedBurnGalaxy);
         }
         [KSPEvent(guiActive=true,guiName="Preview maneuver node (no control)",active=true)]
         public void PreviewManeuverNode()

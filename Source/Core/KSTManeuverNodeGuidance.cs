@@ -33,7 +33,10 @@ namespace KerbalStarTracker.Core
         public double RollRad {get;private set;}
         public ManeuverNodeState Planned {get;private set;}
         public ManeuverNodeState LastState {get;private set;}
-        public V3 Nose {get{return Planned.BurnGalaxy.Unit();}}
+        // Planned remains the original stock node and is used for edit checks.
+        // CommandedBurnGalaxy may instead be the corrected finite-burn plan.
+        public V3 CommandedBurnGalaxy {get;private set;}
+        public V3 Nose {get{return CommandedBurnGalaxy.Unit();}}
         public double LastDirectionDriftDeg {get;private set;}
         public double LastMagnitudeDriftMS {get;private set;}
 
@@ -62,7 +65,7 @@ namespace KerbalStarTracker.Core
         public ManeuverNodeGuidance(IManeuverNodeSource source,double startUT,Q4 initial,Q4 gyroToPointing,
             double rollRad,double minDuration,double maxDuration,double rateLimit,double accelerationLimit,
             double readyLead,double minDeltaV,double editTimeTolerance,double editDVTolerance,
-            double driftAngleDeg,double driftMagnitudeMS,double driftRelativeFraction)
+            double driftAngleDeg,double driftMagnitudeMS,double driftRelativeFraction,V3? commandedBurnGalaxy=null)
         {
             if(source==null||!NavMath.Finite(startUT)||!(minDuration>0&&maxDuration>=minDuration&&maxDuration<=1200&&
                 readyLead>=0&&readyLead<=600&&minDeltaV>0&&minDeltaV<=100&&
@@ -75,7 +78,12 @@ namespace KerbalStarTracker.Core
             GyroToPointing=gyroToPointing.Unit();RollRad=rollRad;
             Planned=source.Read(startUT);ValidateSample(Planned,startUT);
             LastState=Planned;
-            slew=new QuinticAttitudeSlew(startUT,initial,Target(initial,GyroToPointing,Planned.BurnGalaxy,rollRad),
+            CommandedBurnGalaxy=commandedBurnGalaxy??Planned.BurnGalaxy;
+            if(!NavMath.Finite(CommandedBurnGalaxy)||!NavMath.Finite(CommandedBurnGalaxy.Norm2)||
+                Math.Sqrt(CommandedBurnGalaxy.Norm2)<minDeltaV||
+                V3.AngleDeg(CommandedBurnGalaxy,Planned.BurnGalaxy)>10)
+                throw new ArgumentException("Invalid corrected finite-burn pointing target");
+            slew=new QuinticAttitudeSlew(startUT,initial,Target(initial,GyroToPointing,CommandedBurnGalaxy,rollRad),
                 minDuration,rateLimit,accelerationLimit);
             if(Duration>maxDuration)throw new ArgumentException("Node capture exceeds maximum slew duration");
             if(Planned.NodeUT-startUT<=Duration+readyLead)
