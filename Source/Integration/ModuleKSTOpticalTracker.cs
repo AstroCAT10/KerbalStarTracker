@@ -72,6 +72,7 @@ namespace KerbalStarTracker
         private void OpenCamera()
         {
             panelOpen = true;
+            dashboardHidePreview = false;
             imageValid = false;
             savePending = false;
             frameCount = 0;
@@ -364,7 +365,7 @@ namespace KerbalStarTracker
 
         private void OnGUI()
         {
-            if (!panelOpen || !IsActiveVessel()) return;
+            if (!panelOpen || !IsActiveVessel() || dashboardHidePreview) return;
             window = GUILayout.Window(GetInstanceID(), window, DrawWindow,
                 "KST-01 | Optical star tracker", GUILayout.Width(416));
         }
@@ -390,7 +391,8 @@ namespace KerbalStarTracker
             GUI.enabled = wasEnabled && imageValid && !savePending;
             if (GUILayout.Button("Save PNG")) savePending = true;
             GUI.enabled = wasEnabled;
-            if (GUILayout.Button("Close")) CloseCamera();
+            if (GUILayout.Button("Hide preview")) dashboardHidePreview = true;
+            if (GUILayout.Button("Stop imaging")) CloseCamera();
             GUILayout.EndHorizontal();
             if (!string.IsNullOrEmpty(captureStatus)) GUILayout.Label(captureStatus);
             DrawSceneControls(wasEnabled);

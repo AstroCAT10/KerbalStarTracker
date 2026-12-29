@@ -1,4 +1,5 @@
 using System;
+using System.Collections.Generic;
 using UnityEngine;
 using KerbalStarTracker.Core;
 
@@ -25,12 +26,12 @@ namespace KerbalStarTracker
         [KSPField(guiActive=true,guiName="Orbital guidance status")] public string orbitalStatus="Off";
         [KSPField(guiActive=true,guiName="Orbital nose error (deg)")] public string orbitalNoseError="--";
         [KSPField(guiActive=true,guiName="Orbital target rate (deg/s)")] public string orbitalRateDisplay="--";
-        private Q4 capturedOrbitMount;
-        private Vessel orbitMountVessel;
-        private Transform orbitMountReference;
-        private ModuleKSTGyroscope orbitMountGyro;
-        private int orbitMountPartCount;
-        private string orbitMountHardware;
+        // Saved mechanical survey, not a navigation attitude. KSP persists
+        // these fields in the controller part's MODULE node in the save.
+        [KSPField(isPersistant=true)] public string orbitalSurveyIdentity="";
+        [KSPField(isPersistant=true)] public string orbitalSurveyQuaternion="";
+        // Explicit manually configured override remains supported.
+        [KSPField] public float orbitalSurveyVerifyTolerance_deg=.10f;
 
         public override void OnStart(StartState state)
         {
@@ -38,11 +39,13 @@ namespace KerbalStarTracker
             if(!HighLogic.LoadedSceneIsFlight)return;
             orbitalModeDisplay=orbitalTargetMode>=0&&orbitalTargetMode<=9?
                 ((OrbitalPointing)orbitalTargetMode).ToString():"Invalid mode";
-            orbitalMountDisplay=orbitalUseConfiguredMount?"Configured (verify / preview)":"Measure or configure";
+            orbitalMountDisplay=orbitalUseConfiguredMount?"Configured (verify / preview)":
+                string.IsNullOrEmpty(orbitalSurveyQuaternion)?"Measure or configure":"Saved survey (verify before use)";
+            DashboardInitPAW();
         }
 
-        // Only a one-time relative mechanical survey reads gyro or control
-        // transform rotations. Never called by the control loop.
+        // Explicit measurement or validation at an arm/preview boundary only.
+        // No live vehicle attitude is supplied to the estimator or controller.
         private static Q4 ConvertOrbitQuaternion(Quaternion q)
         {return new Q4(q.w,q.x,q.y,q.z).Unit();}
         private ModuleKSTGyroscope FindOrbitalGyro()
@@ -58,44 +61,114 @@ namespace KerbalStarTracker
             var e=g.gyroBoresightEuler;
             return g.part.flightID.ToString(IC)+"|"+g.gyroTransformName+"|"+Num(e.x)+"|"+Num(e.y)+"|"+Num(e.z);
         }
+        private string OrbitSurveyIdentity(ModuleKSTGyroscope g)
+        {
+            Part cp=vessel.GetReferenceTransformPart();
+            if(cp==null||vessel.ReferenceTransform==null||cp.vessel!=vessel||cp.flightID==0||g.part.flightID==0||part.flightID==0)
+                throw new ArgumentException("No identifiable control point; select Control From Here");
+            // Part flight IDs survive a save/reload. Include the full rigid
+            // attachment topology and path to the actual reference transform.
+            var topology=new List<string>();
+            foreach(Part p in vessel.parts)
+                topology.Add(p.flightID.ToString(IC)+":"+(p.parent==null?"root":p.parent.flightID.ToString(IC)));
+            topology.Sort(StringComparer.Ordinal);
+            Transform r=vessel.ReferenceTransform;
+            var path=new List<string>();
+            Transform t=r;
+            while(t!=null&&t!=cp.transform)
+            {
+                path.Add(t.name+":"+t.GetSiblingIndex().ToString(IC));t=t.parent;
+            }
+            // Some stock references are external proxies. Their name + owning
+            // part is checked here; relative geometry is checked at each arm.
+            string referencePath=t==cp.transform?string.Join("/",path.ToArray()):"proxy:"+r.name;
+            return "KST-pointing-v1|"+part.flightID.ToString(IC)+"|"+cp.flightID.ToString(IC)+"|"+
+                referencePath+"|"+OrbitGyroHardware(g)+"|"+string.Join(",",topology.ToArray());
+        }
+        private Q4 SurveyRelativeOrbitMount(ModuleKSTGyroscope g)
+        {
+            Transform t=string.IsNullOrEmpty(g.gyroTransformName)?null:g.part.FindModelTransform(g.gyroTransformName);
+            Q4 qGW=(ConvertOrbitQuaternion((t==null?g.part.transform:t).rotation)*
+                ConvertOrbitQuaternion(Quaternion.Euler(g.gyroBoresightEuler))).Unit();
+            Q4 pToControl=Q4.FromColumns(new V3(-1,0,0),new V3(0,0,1),new V3(0,1,0));
+            Q4 qPW=(ConvertOrbitQuaternion(vessel.ReferenceTransform.rotation)*pToControl).Unit();
+            return (qPW.Inverse()*qGW).Unit();
+        }
+        private Q4 ParseSavedOrbitMount()
+        {
+            var a=orbitalSurveyQuaternion.Split(',');
+            double w,x,y,z;
+            if(a.Length!=4||!double.TryParse(a[0],System.Globalization.NumberStyles.Float,IC,out w)||
+                !double.TryParse(a[1],System.Globalization.NumberStyles.Float,IC,out x)||
+                !double.TryParse(a[2],System.Globalization.NumberStyles.Float,IC,out y)||
+                !double.TryParse(a[3],System.Globalization.NumberStyles.Float,IC,out z)||
+                !NavMath.Finite(w)||!NavMath.Finite(x)||!NavMath.Finite(y)||!NavMath.Finite(z)||
+                Math.Abs(w*w+x*x+y*y+z*z-1)>1e-5)
+                throw new ArgumentException("Saved pointing mount invalid; measure again");
+            return new Q4(w,x,y,z).Unit();
+        }
+        // Identity-only readiness used by the dashboard; no pose survey here.
+        private bool OrbitMountIdentityReady(out string why)
+        {
+            try
+            {
+                if(orbitalUseConfiguredMount)
+                {new Q4(orbitalMountW,orbitalMountX,orbitalMountY,orbitalMountZ).Unit();why="Configured override (not surveyed)";return true;}
+                if(string.IsNullOrEmpty(orbitalSurveyIdentity)||string.IsNullOrEmpty(orbitalSurveyQuaternion))
+                    throw new ArgumentException("Measure pointing mount for this control point");
+                if(OrbitSurveyIdentity(FindOrbitalGyro())!=orbitalSurveyIdentity)
+                    throw new ArgumentException("Control point / gyro / attachment topology changed; measure again");
+                Q4 saved=ParseSavedOrbitMount();why="Saved "+QText(saved)+"; geometry verified at arm";return true;
+            }
+            catch(Exception ex){why=ex.Message;return false;}
+        }
         [KSPEvent(guiActive=true,guiName="Measure orbital pointing mount (disarmed)",active=true)]
         public void MeasureOrbitMount()
         {
-            if(mode!=Mode.Off){orbitalStatus="Disengage first";return;}
-            if(!BasicContext()||vessel.ReferenceTransform==null){orbitalStatus="No active control point";return;}
+            if(mode!=Mode.Off||MissionOwnsSequence||(mission!=null&&mission.Phase==OrbitMissionPhase.Suspended))
+            {orbitalStatus="Disengage / abort mission first";return;}
+            if(!BasicContext()||Math.Abs(TimeWarp.CurrentRate-1f)>.001f||vessel.ReferenceTransform==null)
+            {orbitalStatus="Need active control point at 1x physics";return;}
             try
             {
-                var g=FindOrbitalGyro();
-                Transform t=string.IsNullOrEmpty(g.gyroTransformName)?null:g.part.FindModelTransform(g.gyroTransformName);
-                Q4 qGW=(ConvertOrbitQuaternion((t==null?g.part.transform:t).rotation)*
-                    ConvertOrbitQuaternion(Quaternion.Euler(g.gyroBoresightEuler))).Unit();
-                // Stock control reference local +Y points out the nose,
-                // +Z is our explicit zero-roll top datum. P is +Z nose/+Y top.
-                Q4 pToControl=Q4.FromColumns(new V3(-1,0,0),new V3(0,0,1),new V3(0,1,0));
-                Q4 qPW=(ConvertOrbitQuaternion(vessel.ReferenceTransform.rotation)*pToControl).Unit();
-                capturedOrbitMount=(qPW.Inverse()*qGW).Unit();
-                orbitMountVessel=vessel;orbitMountReference=vessel.ReferenceTransform;
-                orbitMountGyro=g;orbitMountPartCount=vessel.parts.Count;orbitMountHardware=OrbitGyroHardware(g);
+                var g=FindOrbitalGyro();string identity=OrbitSurveyIdentity(g);
+                Q4 q=SurveyRelativeOrbitMount(g);
+                string record=string.Join(",",new[]{Num(q.W),Num(q.X),Num(q.Y),Num(q.Z)});
+                orbitalSurveyIdentity=identity;orbitalSurveyQuaternion=record;
                 orbitalUseConfiguredMount=false;
-                orbitalMountDisplay="Survey "+QText(capturedOrbitMount);
-                orbitalStatus="Fixed relative mount measured (session only)";
+                orbitalMountDisplay="Saved "+QText(q);
+                orbitalStatus="Fixed relative mount measured and saved";
             }
-            catch(Exception ex){orbitMountVessel=null;orbitalStatus="Mount: "+ex.Message;}
+            catch(Exception ex){orbitalStatus="Mount: "+ex.Message;}
+        }
+        internal void ClearOrbitSurvey()
+        {
+            if(!DashboardCanEdit)return;
+            orbitalSurveyIdentity=orbitalSurveyQuaternion="";
+            orbitalMountDisplay=orbitalUseConfiguredMount?"Configured override":"Measure or configure";
+            orbitalStatus="Saved survey cleared";
         }
         private Q4 GetOrbitMount()
         {
             if(orbitalUseConfiguredMount)
             {
-                Q4 q=new Q4(orbitalMountW,orbitalMountX,orbitalMountY,orbitalMountZ);
-                q=q.Unit();orbitalMountDisplay="Configured "+QText(q);return q;
+                Q4 q=new Q4(orbitalMountW,orbitalMountX,orbitalMountY,orbitalMountZ).Unit();
+                orbitalMountDisplay="Configured "+QText(q);return q;
             }
-            var g=FindOrbitalGyro();
-            if(orbitMountVessel!=vessel||orbitMountReference!=vessel.ReferenceTransform||
-                orbitMountGyro!=g||orbitMountPartCount!=vessel.parts.Count||
-                OrbitGyroHardware(g)!=orbitMountHardware)
-                throw new ArgumentException("Measure pointing mount for this control point");
-            orbitalMountDisplay="Survey "+QText(capturedOrbitMount);return capturedOrbitMount;
+            string why;if(!OrbitMountIdentityReady(out why))throw new ArgumentException(why);
+            if(!BasicContext()||Math.Abs(TimeWarp.CurrentRate-1f)>.001f)
+                throw new ArgumentException("Pointing mount validation requires unpacked 1x physics");
+            if(!(orbitalSurveyVerifyTolerance_deg>0&&orbitalSurveyVerifyTolerance_deg<=.25f))
+                throw new ArgumentException("Invalid pointing mount verification tolerance");
+            Q4 saved=ParseSavedOrbitMount();
+            // Compare the stored mechanical geometry against a fresh relative
+            // measurement ONLY at a preview/arm boundary. Never replace the
+            // saved quaternion automatically or use the measurement as attitude.
+            if(Q4.DistanceDeg(saved,SurveyRelativeOrbitMount(FindOrbitalGyro()))>orbitalSurveyVerifyTolerance_deg)
+                throw new ArgumentException("Saved pointing geometry changed; measure again");
+            orbitalMountDisplay="Verified saved "+QText(saved);return saved;
         }
+
         private OrbitalPointing GetOrbitalPointing()
         {
             if(orbitalTargetMode<0||orbitalTargetMode>9)throw new ArgumentException("Invalid orbital pointing mode");
@@ -179,6 +252,7 @@ namespace KerbalStarTracker
         [KSPEvent(guiActive=true,guiName="Engage orbital guidance",active=true)]
         public void EngageOrbitalGuidance()
         {
+            if(MissionOwnsSequence){orbitalStatus="Abort mission first";return;}
             if(mode!=Mode.Off){orbitalStatus="Disengage before engaging orbital guidance";return;}
             ControlNavigation n;string why;
             if(!Resolve(out why)||!ContextOk(out why)||!ReadNav(out n,out why)){Stop(why);return;}

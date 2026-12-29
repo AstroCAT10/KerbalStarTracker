@@ -34,7 +34,9 @@ namespace KerbalStarTracker
 
         // Use stock plan data only. No vessel orientation, navball direction,
         // engine thrust direction, or stock SAS state is used as feedback.
-        private sealed class KspManeuverSource : IManeuverNodeSource
+        private interface IBurnManeuverSource : IManeuverNodeSource
+        {void CheckCommitted(double ut,double plannedUT,double tolerance);}
+        private sealed class KspManeuverSource : IBurnManeuverSource
         {
             private readonly Vessel craft;
             private readonly CelestialBody primary;
@@ -109,7 +111,7 @@ namespace KerbalStarTracker
                 throw new ArgumentException("Invalid node control settings");
             return new ControlSettings(attitudeGain,rateGain,maxSlewRate_deg_s,maxAcceleration_deg_s2,maxCommand);
         }
-        private ManeuverNodeGuidance BuildNodePlan(ControlNavigation n,ControlSettings cfg,KspManeuverSource source=null,V3? commandedBurnGalaxy=null)
+        private ManeuverNodeGuidance BuildNodePlan(ControlNavigation n,ControlSettings cfg,IBurnManeuverSource source=null,V3? commandedBurnGalaxy=null)
         {
             // Reserve at least the readiness dwell in addition to capture.
             return new ManeuverNodeGuidance(source??new KspManeuverSource(vessel),n.UT,n.Attitude,GetOrbitMount(),
@@ -140,6 +142,7 @@ namespace KerbalStarTracker
         [KSPEvent(guiActive=true,guiName="Engage maneuver node guidance",active=true)]
         public void EngageManeuverNode()
         {
+            if(MissionOwnsSequence){nodeStatus="Abort mission first";return;}
             if(mode!=Mode.Off){nodeStatus="Disengage first";return;}
             ControlNavigation n;string why;
             if(!Resolve(out why)||!ContextOk(out why)||!ReadNav(out n,out why)){ClearNodeDiagnostics(why);Stop(why);return;}

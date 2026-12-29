@@ -91,6 +91,8 @@ namespace KerbalStarTracker.Core
         public double EndUT {get;private set;}
         public double LastUT {get{return previous.UT;}}
         public V3 Delivered {get;private set;}
+        // Scalar integral of measured specific-force magnitude for mission accounting.
+        public double DeliveredPathMS {get;private set;}
         public V3 Acceleration {get;private set;}
         // Engine telemetry is a separate scalar diagnostic, never cutoff feedback.
         public double EngineImpulse {get;private set;}
@@ -170,8 +172,9 @@ namespace KerbalStarTracker.Core
                 else
                 {
                     Delivered=Delivered+dv; // includes cutoff tail
+                    DeliveredPathMS+=Math.Sqrt(dv.Norm2);
                     EngineImpulse+=actualThrustN*dt/massKg;
-                    if(!NavMath.Finite(Delivered)||!NavMath.Finite(EngineImpulse))
+                    if(!NavMath.Finite(Delivered)||!NavMath.Finite(DeliveredPathMS)||!NavMath.Finite(EngineImpulse))
                         throw new ArgumentException("Invalid accumulated delta-v");
                     double along=DeliveredAlong;
                     if(along< -Limits.AlongTolerance)

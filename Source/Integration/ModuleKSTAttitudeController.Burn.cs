@@ -34,7 +34,7 @@ namespace KerbalStarTracker
         [KSPField(guiActive=true,guiName="Burn throttle")] public string burnThrottleDisplay="--";
 
         private BurnExecution burnExecution;
-        private KspManeuverSource burnNodeSource;
+        private IBurnManeuverSource burnNodeSource;
         private KspOrbitSource burnOrbitSource;
         private KspEngineSource burnEngineSource;
         private double burnMassKg=double.NaN,burnActualThrustN=double.NaN;
@@ -130,12 +130,12 @@ namespace KerbalStarTracker
         }
 
         private void PlanBurn(ControlNavigation n,ControlSettings cfg,out ManeuverNodeGuidance plan,
-            out BurnExecution execution,out KspManeuverSource nodeSource,out KspOrbitSource orbitSource,out KspEngineSource engineSource,out FiniteOrbitSession finitePlan)
+            out BurnExecution execution,out IBurnManeuverSource nodeSource,out KspOrbitSource orbitSource,out KspEngineSource engineSource,out FiniteOrbitSession finitePlan,IBurnManeuverSource selectedSource=null)
         {
             if(!ThrottleZero())throw new ArgumentException("Set manual throttle to zero");
             BurnLimits limits=CreateBurnLimits();
             engineSource=new KspEngineSource(vessel,burnMountTolerance_deg);
-            orbitSource=new KspOrbitSource(vessel);nodeSource=new KspManeuverSource(vessel);
+            orbitSource=new KspOrbitSource(vessel);nodeSource=selectedSource??new KspManeuverSource(vessel);
             // Freeze exactly the plan consumed by attitude guidance.
             plan=BuildNodePlan(n,cfg,nodeSource);
             BurnSchedule schedule=new BurnSchedule(plan.Planned.NodeUT,plan.Planned.BurnGalaxy,engineSource.MassKg,
@@ -162,7 +162,7 @@ namespace KerbalStarTracker
             if(!Resolve(out why)||!ContextOk(out why)||!ReadNav(out n,out why)){burnStatus=why;return;}
             try
             {
-                ManeuverNodeGuidance plan;BurnExecution e;KspManeuverSource src;KspOrbitSource orbit;KspEngineSource engine;FiniteOrbitSession finitePlan;
+                ManeuverNodeGuidance plan;BurnExecution e;IBurnManeuverSource src;KspOrbitSource orbit;KspEngineSource engine;FiniteOrbitSession finitePlan;
                 var cfg=NodeControlSettings();
                 PlanBurn(n,cfg,out plan,out e,out src,out orbit,out engine,out finitePlan);
                 BuildVectorBurn(plan,e,cfg); // validate config; preview does not retain state
@@ -176,12 +176,14 @@ namespace KerbalStarTracker
         }
 
         [KSPEvent(guiActive=true,guiName="ARM automatic maneuver burn",active=true)]
-        public void ArmAutomaticBurn()
+        public void ArmAutomaticBurn(){ArmBurnCore(false);}
+        private void ArmBurnCore(bool autonomous,AutoSession missionPlan=null)
         {
-            if(mode!=Mode.Off){burnStatus="Disengage first";return;}
+            if(MissionOwnsSequence&&missionPlan==null){burnStatus="Mission owns sequencing; abort mission first";return;}
+            if(mode!=Mode.Off){burnStatus="Disengage first";if(autonomous)autoStatus=burnStatus;return;}
             string why;ControlNavigation n;
-            if(!Resolve(out why)||!ContextOk(out why)||!ReadNav(out n,out why)){burnStatus=why;return;}
-            if(!CalibrationCurrent()||effectiveness==null){burnStatus="Wheel calibration required";return;}
+            if(!Resolve(out why)||!ContextOk(out why)||!ReadNav(out n,out why)){burnStatus=why;if(autonomous)autoStatus=why;return;}
+            if(!CalibrationCurrent()||effectiveness==null){burnStatus="Wheel calibration required";if(autonomous)autoStatus=burnStatus;return;}
             try
             {
                 if(Math.Sqrt(n.Rate.Norm2)>nodeStartRate_deg_s*NavMath.RadPerDeg)
@@ -189,11 +191,14 @@ namespace KerbalStarTracker
                 var cfg=NodeControlSettings();
                 accelerationHistory.Clear();
                 if(!PreparePrediction(n,true,out why))throw new ArgumentException(why);
-                ManeuverNodeGuidance plan;BurnExecution e;KspManeuverSource src;KspOrbitSource orbit;KspEngineSource engine;FiniteOrbitSession finitePlan;
-                PlanBurn(n,cfg,out plan,out e,out src,out orbit,out engine,out finitePlan);
+                ManeuverNodeGuidance plan;BurnExecution e;IBurnManeuverSource src;KspOrbitSource orbit;KspEngineSource engine;FiniteOrbitSession finitePlan;
+                var auto=missionPlan??(autonomous?PrepareAutonomous(n,cfg):null);
+                if(autonomous&&auto==null)return;
+                PlanBurn(n,cfg,out plan,out e,out src,out orbit,out engine,out finitePlan,auto==null?null:auto.Source);
                 var vectorPlan=BuildVectorBurn(plan,e,cfg);
                 AttitudeReference r=plan.Evaluate(n.UT);r.Validate(n.UT,cfg);
                 if(!RateErrorOk(n,r.Attitude,out why))throw new ArgumentException(why);
+                if(missionPlan!=null)MissionBeginBurn(missionPlan,e);
                 // No automatic ignition from a coast-only mode; the explicit
                 // event is the only point where throttle ownership is acquired.
                 guidance=plan;guideGoal=plan.Goal;reference=r;referenceValid=true;target=r.Attitude;tuning=cfg;
@@ -202,15 +207,15 @@ namespace KerbalStarTracker
                 burnNodeEditTolerance=nodeEditTimeTolerance_s;burnNoseLimit=burnAbortNoseError_deg;
                 burnFullLimit=burnAbortFullError_deg;burnRateLimit=burnAbortRate_deg_s;
                 burnAxisSurveyed=true;burnMassKg=engine.MassKg;burnActualThrustN=engine.ActualThrustN;burnLoggedThrottle=0;
-                ArmVectorBurn(vectorPlan);ArmFiniteOrbit(finitePlan);
+                ArmVectorBurn(vectorPlan);ArmFiniteOrbit(finitePlan);ArmAutonomous(auto);
                 CaptureSession(n);lastTargetUT=n.UT;mode=Mode.Hold;
                 targetDisplay=QText(target);UpdateGuidanceDisplay();UpdateNodeDiagnostics(n);ShowBurn(e,n.UT);
                 controllerStatus="Automatic burn armed";Subscribe();WriteSafe("TARGET",n,null,new V3(),"Automatic burn armed");
             }
-            catch(Exception ex){Stop("Burn arm refused: "+ex.Message);burnStatus="Refused: "+ex.Message;}
+            catch(Exception ex){Stop("Burn arm refused: "+ex.Message);burnStatus="Refused: "+ex.Message;if(autonomous)autoStatus=burnStatus;}
         }
         [KSPEvent(guiActive=true,guiName="ABORT automatic burn",active=true)]
-        public void AbortAutomaticBurn(){if(burnExecution!=null)Stop("Pilot burn abort");}
+        public void AbortAutomaticBurn(){if(MissionOwnsSequence){AbortOrbitMission();return;}if(burnExecution!=null)Stop("Pilot burn abort");}
         [KSPAction("Abort KST automatic burn")]
         public void AbortAutomaticBurnAction(KSPActionParam p){AbortAutomaticBurn();}
 
@@ -260,9 +265,10 @@ namespace KerbalStarTracker
             // before generating this epoch's steering reference.
             bool attitudeSafe=BurnReferenceAttitudeSafe(plan,n)&&
                 Math.Sqrt(n.Rate.Norm2)<=burnRateLimit*NavMath.RadPerDeg&&output!=null&&!output.CommandLimited;
+            MissionCheckBurnBudget();
             burnExecution.Authorize(nodeReady,attitudeSafe);
             ShowBurn(burnExecution,n.UT);
-            UpdateFiniteOutcome();
+            UpdateFiniteOutcome();UpdateAutonomousOutcome();
             if(burnExecution.Terminal){why=FiniteTerminalReason(burnExecution.Reason);return false;}
             controllerStatus=burnStatus;
             return true;
@@ -282,24 +288,24 @@ namespace KerbalStarTracker
             if(burnExecution==null)return;
             ZeroBurnThrottle();burnExecution.Abort(reason);ShowBurn(burnExecution,Planetarium.GetUniversalTime());
             // Diagnostic only; never let final reporting prevent throttle shutdown.
-            try{UpdateFiniteOutcome();}catch(ArgumentException){finiteOrbitDisplay="Final orbit unavailable";}
+            try{UpdateFiniteOutcome();UpdateAutonomousOutcome();}catch(Exception){finiteOrbitDisplay="Final orbit unavailable";if(autonomousOrbit!=null){autoStatus="FINAL_STATE_UNAVAILABLE";autoOutcomeDisplay="Not verified";}}
         }
         private void ClearBurn()
         {
             burnExecution=null;burnNodeSource=null;burnOrbitSource=null;burnEngineSource=null;
-            burnAxisSurveyed=false;burnLoggedThrottle=0;ClearVectorBurn();ClearFiniteOrbit();
+            burnAxisSurveyed=false;burnLoggedThrottle=0;ClearVectorBurn();ClearFiniteOrbit();ClearAutonomous();
         }
-        private const string BurnLogHeader=",BurnPhase,BurnReason,BurnIgnitionUT_s,BurnNominalDuration_s,BurnStartUT_s,BurnCutoffUT_s,BurnEndUT_s,BurnMass_kg,BurnRatedThrust_N,BurnActualThrust_N,BurnIsp_s,BurnThrottleCmd,BurnTargetX_m_s,BurnTargetY_m_s,BurnTargetZ_m_s,BurnDeliveredX_m_s,BurnDeliveredY_m_s,BurnDeliveredZ_m_s,BurnRemainingAlong_m_s,BurnCrossError_m_s,BurnResidualNorm_m_s,BurnAccelX_m_s2,BurnAccelY_m_s2,BurnAccelZ_m_s2,BurnPositionResidual_m,BurnEngineImpulse_m_s,BurnEstimatedDuration_s,BurnHalfDeltaVTime_s";
+        private const string BurnLogHeader=",BurnPhase,BurnReason,BurnIgnitionUT_s,BurnNominalDuration_s,BurnStartUT_s,BurnCutoffUT_s,BurnEndUT_s,BurnMass_kg,BurnRatedThrust_N,BurnActualThrust_N,BurnIsp_s,BurnThrottleCmd,BurnTargetX_m_s,BurnTargetY_m_s,BurnTargetZ_m_s,BurnDeliveredX_m_s,BurnDeliveredY_m_s,BurnDeliveredZ_m_s,BurnRemainingAlong_m_s,BurnCrossError_m_s,BurnResidualNorm_m_s,BurnAccelX_m_s2,BurnAccelY_m_s2,BurnAccelZ_m_s2,BurnPositionResidual_m,BurnEngineImpulse_m_s,BurnEstimatedDuration_s,BurnHalfDeltaVTime_s,BurnDeliveredPath_m_s";
         private string BurnLogCsv()
         {
             var b=burnExecution;
             if(b==null)return Txt("")+","+Txt("")+","+string.Join(",",new[]{
-                "NaN","NaN","NaN","NaN","NaN","NaN","NaN","NaN","NaN","NaN",VCsv(Nan3),VCsv(Nan3),"NaN","NaN","NaN",VCsv(Nan3),"NaN","NaN","NaN","NaN"});
+                "NaN","NaN","NaN","NaN","NaN","NaN","NaN","NaN","NaN","NaN",VCsv(Nan3),VCsv(Nan3),"NaN","NaN","NaN",VCsv(Nan3),"NaN","NaN","NaN","NaN","NaN"});
             return string.Join(",",new[]{Txt(b.Phase.ToString()),Txt(b.Reason),Num(b.Schedule.IgnitionUT),
                 Num(b.Schedule.NominalDuration),Num(b.StartUT),Num(b.CutoffUT),Num(b.EndUT),Num(burnMassKg),
                 Num(b.Schedule.FullThrust),Num(burnActualThrustN),Num(b.Schedule.Isp),Num(burnLoggedThrottle),
                 VCsv(b.CurrentTarget),VCsv(b.Delivered),Num(b.AlongRemaining),Num(b.CrossError),Num(b.ResidualNorm),
-                VCsv(b.Acceleration),Num(b.PositionResidual),Num(b.EngineImpulse),Num(b.Schedule.EstimatedDuration),Num(b.Schedule.HalfDeltaVTime)});
+                VCsv(b.Acceleration),Num(b.PositionResidual),Num(b.EngineImpulse),Num(b.Schedule.EstimatedDuration),Num(b.Schedule.HalfDeltaVTime),Num(b.DeliveredPathMS)});
         }
     }
 }
