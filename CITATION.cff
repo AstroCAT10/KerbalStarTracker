@@ -3,9 +3,9 @@ message: "If you use this software in your work, please cite it."
 title: "Kerbal Star Tracker (KST)"
 type: software
 authors:
-  - family-names: "[Last Name]"
-    given-names: "[First Name]"
+  - family-names: "Pittelkau"
+    given-names: "Benjamin"
 version: 0.1.0
 date-released: 2026-12-26
-url: "https://github.com/[username]/KerbalStarTracker"
+url: "https://github.com/AstroCAT10/KerbalStarTracker"
 license: PolyForm-Noncommercial-1.0.0
