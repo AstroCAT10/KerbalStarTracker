@@ -1,0 +1,1443 @@
+\documentclass[11pt,letterpaper]{article}
+\usepackage[margin=0.85in,headheight=15pt]{geometry}
+\usepackage{amsmath,amssymb,bm}
+\usepackage{booktabs,tabularx,longtable,array}
+\usepackage{xcolor,graphicx,tikz}
+\usetikzlibrary{arrows.meta,positioning,fit,calc}
+\usepackage{hyperref}
+\usepackage{fancyhdr}
+\usepackage{enumitem}
+\definecolor{ink}{HTML}{183044}
+\definecolor{blue}{HTML}{176F8C}
+\definecolor{pale}{HTML}{EAF3F6}
+\definecolor{gray}{HTML}{556675}
+\hypersetup{colorlinks=true,linkcolor=blue,citecolor=blue,urlcolor=blue,pdftitle={KerbalStarTracker: Guidance, Navigation and Control},pdfsubject={Technical reference for KSP 1}}
+\pagestyle{fancy}
+\fancyhf{}
+\lhead{\small\sffamily\color{gray} KERBALSTARTRACKER}
+\rhead{\small\sffamily\color{gray} GNC TECHNICAL REFERENCE}
+\cfoot{\small\color{gray}\thepage}
+\renewcommand{\headrulewidth}{0.4pt}
+\setlength{\parindent}{0pt}
+\setlength{\parskip}{5pt}
+\setlength{\emergencystretch}{2em}
+\setlist{nosep,leftmargin=*}
+\setcounter{tocdepth}{2}
+\setcounter{secnumdepth}{3}
+\newcommand{\vct}[1]{\bm{#1}}
+\newcommand{\R}{\mathbb{R}}
+\newcommand{\norm}[1]{\left\lVert #1\right\rVert}
+\DeclareMathOperator{\atantwo}{atan2}
+\DeclareMathOperator{\acos}{acos}
+\newcommand{\Exp}{\operatorname{Exp}}
+\newcommand{\Log}{\operatorname{Log}}
+\newcommand{\crossmat}[1]{\left[#1\right]_{\times}}
+\newcommand{\unit}{\operatorname{unit}}
+\newcommand{\clamp}{\operatorname{clip}}
+\newcommand{\sat}{\operatorname{sat}}
+\newcommand{\asec}{\ensuremath{\mathrm{arcsec}}}
+\newcommand{\src}[1]{\par\smallskip{\small\color{gray}\textit{Implementation reference:} #1}\par}
+\newcommand{\note}[1]{\par\smallskip\noindent\colorbox{pale}{\parbox{\dimexpr\linewidth-2\fboxsep\relax}{\small #1}}\par\smallskip}
+\newcolumntype{Y}{>{\raggedright\arraybackslash}X}
+\newcolumntype{L}[1]{>{\raggedright\arraybackslash}p{#1}}
+\begin{document}
+\hypersetup{pageanchor=false}
+\begin{titlepage}
+\thispagestyle{empty}
+\vspace*{0.65in}
+{\sffamily\large\color{blue} KSP 1 MOD \quad / \quad TECHNICAL DOCUMENTATION}\par
+\vspace{0.32in}
+{\sffamily\bfseries\color{ink}\fontsize{34}{39}\selectfont KerbalStarTracker\par}
+\vspace{0.12in}
+{\sffamily\color{ink}\fontsize{25}{30}\selectfont Guidance, Navigation\par and Control System\par}
+\vspace{0.3in}
+{\color{blue}\rule{\linewidth}{1.5pt}}\par
+\vspace{0.18in}
+{\large System architecture, sensor processing, estimation, calibration, attitude control, orbital targeting, and autonomous mission execution.}\par
+\vspace{0.55in}
+\begin{tikzpicture}[node distance=7mm, every node/.style={font=\sffamily\small}, b/.style={draw=blue,fill=pale,rounded corners=2pt,minimum height=11mm,minimum width=39mm,align=center}, a/.style={-{Stealth[length=2mm]},thick,draw=blue}]
+\node[b] (s) {Star images\\Gyroscope};
+\node[b,right=of s] (n) {Navigation\\MEKF};
+\node[b,right=of n] (c) {Attitude\\control};
+\node[b,below=of c] (p) {Orbit / mission\\guidance};
+\draw[a] (s)--(n);\draw[a] (n)--(c);\draw[a] (p)--(c);
+\end{tikzpicture}
+\vfill
+
+\begin{tabularx}{\linewidth}{@{}L{1.35in}Y@{}}
+\textbf{Baseline} & Flight Dashboard release; incremental KST source packages through mission management.\\
+\textbf{Purpose} & Technical reference for developers, testers, and users of the mod.\\
+\textbf{Scope} & Rigid spacecraft, KSP 1, optical/gyro attitude navigation, reaction-wheel control, same-primary vacuum orbital maneuvers.\\
+\textbf{Edition} & December 2026, revised and annotated. Includes aerospace literature, flight-system comparisons and proposed physical-fidelity extensions.\\
+\end{tabularx}
+
+\vspace{0.24in}
+{\small\color{gray} Simulation software, not flight-qualified spacecraft avionics.}
+\end{titlepage}
+\hypersetup{pageanchor=true}
+\pagenumbering{roman}
+{\small\setlength{\parskip}{0pt}\tableofcontents}
+\clearpage
+\pagenumbering{arabic}
+
+\section{System overview}
+KerbalStarTracker (KST) implements an integrated guidance, navigation and control (GNC) system for spacecraft in Kerbal Space Program 1. Its defining feature is that the rotational state used by flight control is recovered from the rendered star field and a simulated gyroscope, rather than directly copying the vessel's attitude from the game engine. The project began with a camera part and offline MATLAB processing; it now includes an onboard C\# optical solver, a multiplicative extended Kalman filter (MEKF), automatic sensor mounting calibration, reaction-wheel control, finite-duration burn targeting and autonomous orbital mission sequencing.
+
+\subsection{Responsibilities and information flow}
+\begin{description}[leftmargin=1.1in,style=nextline]
+\item[Navigation] Estimates attitude, gyro bias, uncertainty and angular rate. Supplies an ideal translational state adapter for orbital functions.
+\item[Guidance] Computes the desired attitude and angular derivatives for holds, slews, orbital frames, maneuver nodes and burn-vector steering. Generates finite-burn targets from orbital goals.
+\item[Control] Tracks the desired attitude by commanding normalized pitch, yaw and roll; estimates disturbance acceleration and compensates within calibrated authority. The burn executor commands throttle.
+\item[Mission management] Plans, authorizes, waits, manages time warp, reacquires navigation, executes and verifies legs against the mission goal and budgets.
+\end{description}
+
+\begin{figure}[ht]
+\centering
+\resizebox{\linewidth}{!}{%
+\begin{tikzpicture}[x=1cm,y=1cm,>=Stealth,
+box/.style={draw=blue,fill=pale,rounded corners=2pt,text width=3.0cm,minimum height=1cm,align=center,font=\small\sffamily},
+arr/.style={->,thick,draw=blue},lab/.style={font=\scriptsize,fill=white,inner sep=2pt}]
+\node[box] (img) at (0,0) {Camera render\\star detection / ID};
+\node[box] (gyro) at (0,-2.05) {Gyroscope\\noisy rate samples};
+\node[box] (nav) at (4.05,-1.03) {MEKF\\attitude, bias, covariance};
+\node[box] (pred) at (8.1,-1.03) {Control-epoch\\prediction and validity};
+\node[box] (obs) at (0,-4.35) {KSP orbit /\\engine telemetry};
+\node[box] (plan) at (4.05,-4.35) {Mission / orbital\\guidance and burn plan};
+\node[box] (ctl) at (8.1,-4.35) {Quaternion controller\\and burn executor};
+\node[box] (plant) at (12.15,-4.35) {KSP spacecraft\\wheels / engine};
+\draw[arr] (img.east)--node[lab,above,sloped]{optical fixes}(nav.north west);
+\draw[arr] (gyro.east)--node[lab,below,sloped]{rate increments}(nav.south west);
+\draw[arr] (nav)--(pred);
+\draw[arr] (pred)--node[lab,right]{estimated state}(ctl);
+\draw[arr] (obs)--(plan);
+\draw[arr] (plan)--node[lab,above]{reference}(ctl);
+\draw[arr] (ctl)--node[lab,above]{commands}(plant);
+\draw[arr,dashed] (plant.north)--++(0,1.02)-|node[lab,above,pos=.27]{issued wheel history}(pred.east);
+\draw[arr] (plant.south)--++(0,-.84)-|(obs.south);
+\draw[arr,dashed] (nav.north)--++(0,.7)-|node[lab,above,pos=.23]{prior for association}(img.north);
+\end{tikzpicture}}
+
+\caption{Functional GNC architecture. Dashed links are predictive aids; they do not replace the optical measurement or gyro observations. The plant also generates the next rendered images and gyro samples (not drawn).}
+\label{fig:architecture}
+\end{figure}
+
+\clearpage
+\subsection{What is and is not independent of game truth}
+The navigation boundary matters when interpreting experiments.
+
+\begin{tabularx}{\linewidth}{@{}L{1.65in}YY@{}}
+\toprule
+\textbf{Data} & \textbf{Source} & \textbf{Operational use}\\\midrule
+Star pixels & Offscreen camera at optical mount, rendered sky and foreground & Optical attitude estimation \\
+Gyro rate & Simulated transducer differentiates mount rotation, injects errors & Rate integration and bias estimation; no absolute attitude output \\
+Survey attitude & Known catalog-calibration camera pose & Offline sky catalog construction only \\
+Relative geometry & Static mounting surveys in editor or explicit disarmed measurement & Fixed alignment; not a live inertial attitude reference \\
+Orbit state & KSP osculating orbit position and velocity, mass, engine ratings & Ideal translational navigation, guidance, burn feedback \\
+Validation truth & Optional truth attitude and simulated gyro bias logs & Offline accuracy assessment only \\
+\bottomrule
+\end{tabularx}
+
+\note{KST is a sensor-driven \emph{attitude} GNC simulation with idealized translation. It does not independently determine position or velocity from stars, model a complete accelerometer-based inertial navigation system, or implement a general rendezvous/docking autopilot.}
+
+\section{Coordinate frames, rotations and time}
+\label{sec:frames}
+Define $q_{AB}$ as the active unit quaternion mapping coordinate components from frame $B$ into frame $A$; $R(q)$ is its direction cosine matrix. Products compose right to left. This notation is used consistently below even where the source uses names such as \texttt{CameraToGalaxy}.
+
+\begin{tabularx}{\linewidth}{@{}L{.65in}L{1.58in}Y@{}}
+\toprule
+Symbol & Frame & Definition \\ \midrule
+$I$ & Catalog inertial & Local axes of KSP's galaxy cube, treated as a fixed inertial star frame. \\
+$C_i$ & Optical camera & $+X$ right, $+Y$ up, $+Z$ along optical boresight. \\
+$G$ & Gyroscope & Local gyro axes, possibly on a separately mounted part. \\
+$P$ & Pointing & $+Z$ nose, $+Y$ top; converted from stock control-reference axes. \\
+$D$ & Desired gyro & Reference orientation used by the controller. \\
+$W$ & Unity world & Game world; not generally identical to catalog inertial axes. \\
+\bottomrule
+\end{tabularx}
+
+
+\subsection{Quaternion operations}
+Use scalar-first Hamilton quaternions $q=(w,\vct{v})$ internally, and reorder to $(x,y,z,w)$ at Unity interfaces. For a unit quaternion $q^{-1}=(w,-\vct{v})$. The rotation vector $\vct{\phi}$ has magnitude equal to the full angular displacement:
+\begin{align}
+\Exp(\vct{\phi}) &= \left(\cos\frac{\theta}{2},\ 
+\frac{\vct{\phi}}{\theta}\sin\frac{\theta}{2}\right),\quad \theta=\norm{\vct{\phi}},\\
+\Log(q) &= 2\atantwo(\norm{\vct{v}},w)\frac{\vct{v}}{\norm{\vct{v}}}.
+\end{align}
+Here $\atantwo$ denotes the two-argument arctangent; use the identity/zero limit and select the shortest representative ($w\geq0$) for the logarithm. The attitudes $q$ and $-q$ are physically identical. The angular distance is $\norm{\Log(q_1^{-1}q_2)}$. Matrix $\crossmat{\vct{x}}$ satisfies $\crossmat{\vct{x}}\vct{y}=\vct{x}\times\vct{y}$.
+
+An optical solution provides $q_{IC_i}$. The fixed mounting quaternion $X_i=q_{C_iG}$ gives
+\begin{equation}
+q_{IG}=q_{IC_i}X_i,\qquad q_{IC_i}=q_{IG}X_i^{-1}.
+\label{eq:mount}
+\end{equation}
+An attitude estimate is therefore independent of the choice of camera once mounting is known. The gyro frame is the attitude-controller's body frame; it need not align with KSP pitch, yaw and roll commands.
+
+\subsection{Dimensions and epochs}
+Internal angular quantities use radians, rates rad/s, covariance rad$^2$, and simulation time UT in seconds. Convert angles to arcseconds with $c_a=180(3600)/\pi$. Orbit calculations use SI (m, m/s, kg, N); KSP reports mass in tonnes and thrust in kN, so convert both by $10^3$. Pixel coordinates displayed/exported are one-based with image row increasing downward. The renderer and Unity use their own conventions, so numerical catalog axes are not terrestrial right ascension/declination.
+
+\begin{itemize}
+\item Gyro samples span a start and end UT. The mean angular rate describes that interval, not necessarily the end rate.
+\item Optical fixes are tagged at \emph{image acquisition} UT, not at worker completion. CPU wall-clock processing time is a diagnostic, not time to propagate a spacecraft.
+\item The MEKF has a latest sample epoch. The controller uses a read-only prediction to the control callback epoch. All guidance references are evaluated at that same control UT.
+\item The validated 50 Hz / 1x timing configuration used \texttt{gyroTimestampLagSeconds=0.02}. This is a synchronization correction, not a delay to apply universally to every physics setup.
+\end{itemize}
+\src{KSTMath.cs; KSTGyroModel.cs; KSTMekf.cs; orbital epoch-fix adapter.}
+
+\section{Optical navigation: from pixels to attitude}
+\subsection{Optical rendering}
+The optical part mounts an offscreen camera at a defined model transform with a configured boresight rotation, including any attachment/orientation correction. Its projection, resolution and vertical field of view (FOV) must agree with the catalog. It renders the actual KSP galaxy layer into a detector texture; the original test detector was $1024\times1024$ pixels. A snapshot is copied to an RGB buffer for asynchronous processing. Only one estimator worker per camera operates at once, so the requested acquisition rate is not a guaranteed achieved frame rate.
+
+Additional passes render scaled-space planets, moons, the Sun, and optionally nearby terrain or water. Foreground passes preserve the galaxy color and reset depth in the appropriate coordinate system; their rendered geometry can obscure stars. The optional flare is cosmetic rather than a calibrated optical response. There is no synthesized celestial-body position measurement, Sun sensor, automatic truth-based mask, or physically calibrated point-spread/exposure model. A camera pointed at Kerbin may have too few usable stars and fail to solve.
+
+\subsection{Centroid detection}
+Intensity-weighted centroiding and its dependence on the optical and detector error budget are standard star-tracker concepts \cite{liebe}. KST uses the following discrete implementation.
+
+The C\# detector implements a local background-subtracted intensity-weighted centroid. For digital RGB values, define luminance
+\begin{align}
+L &= 0.2126R+0.7152G+0.0722B,\\
+B_{ij}&=\operatorname{median}_{21\times21}(L),\quad D_{ij}=L_{ij}-B_{ij},\\
+\sigma_{ij}&=\max\{0.75,\ 1.4826\operatorname{median}_{25\times25}(|D|)\}.
+\end{align}
+The full detector operates on exact scaled integer grayscale values for median filtering, then converts to digital numbers (DN). A $5\times5$ Gaussian-smoothed residual finds local maxima above $\max(5,5\sigma)$ DN. Peaks near the 11-pixel border are excluded, ranked by strength and suppressed if separated by less than 4 px. Reject crowded neighbors (within 8 px for usability). Fit within an adaptive circular aperture of radius $\min(4,\max(2.5,0.45d_{\rm nearest}))$ px. The residual median in a 6--9 px annulus estimates local offset $\ell$; local noise is the maximum of the background estimate, 0.75 DN and scaled annulus MAD (median absolute deviation). Define weights
+\begin{equation}
+w_{ij}=\begin{cases}D_{ij}-\ell,&D_{ij}-\ell>0.5\sigma,\ (i,j)\in\mathcal{A},\\0,&\text{otherwise}.\end{cases}
+\end{equation}
+The integrated flux and subpixel coordinates are
+\begin{equation}
+F=\sum w_{ij},\quad
+\bar u=\frac{\sum w_{ij}u_{ij}}{F},\qquad
+\bar v=\frac{\sum w_{ij}v_{ij}}{F}.
+\label{eq:centroid}
+\end{equation}
+The aperture/annulus is recentered iteratively (three passes and final evaluation); reject centroid displacement above 1.75 px from the initial peak. The second central moments of the weighted aperture give a $2\times2$ shape matrix $M$; eigenvalues $\lambda_+,\lambda_-$ give major/minor equivalent Gaussian FWHM $2\sqrt{2\ln 2}\sqrt{\lambda_\pm}$. A flux contrast estimate is $F/(\sigma\sqrt{N_{\rm aperture}})$.
+
+\begin{table}[ht]
+\centering\small
+
+\begin{tabularx}{\linewidth}{@{}L{2.0in}Y@{}}
+\toprule
+\textbf{Quality check} & \textbf{Current detector behavior}\\\midrule
+Support / contrast & At least 3 pixels above $1.5\sigma$; fit contrast $\geq6$; usable observation contrast $\geq8$.\\
+Morphology & Geometric FWHM $\geq0.8$ px, major FWHM $\leq7$ px, major/minor ratio $\leq2.7$.\\
+Crowding and clipping & Flag crowded candidates; reject saturated RGB aperture pixels and crowded stars from matching.\\
+Ordering & Sort by flux; solve with up to the brightest 80 usable observations.\\
+\bottomrule
+\end{tabularx}
+
+\caption{Representative C\# detector constants. Flux is a digital brightness proxy, not a calibrated magnitude.}
+\end{table}
+\src{KSTCentroid.cs, KSTCentroid.Roi.cs.}
+
+\subsection{Pinhole model and star rays}
+The ideal pinhole model omits the intrinsic-parameter and distortion calibration needed for high-accuracy physical star trackers \cite{sun}; see Section~\ref{sec:fidelity}.
+
+For width $W$, height $H$ and vertical FOV $\beta$, the focal length in pixels and principal point are
+\begin{equation}
+f=\frac{H}{2\tan(\beta/2)},\qquad c_u=\frac{W+1}{2},\quad c_v=\frac{H+1}{2}.
+\end{equation}
+Convert the one-based centroid to a unit camera ray:
+\begin{equation}
+\vct{b}=\unit\begin{bmatrix}(\bar u-c_u)/f\\-(\bar v-c_v)/f\\1\end{bmatrix}.
+\label{eq:ray}
+\end{equation}
+The minus sign corrects the downward pixel row direction. The reverse projection is $u=c_u+fb_x/b_z$, $v=c_v-fb_y/b_z$ for $b_z>0$. This ideal central projection assumes square pixels and no lens distortion; changes in FOV or aspect require a compatible index. For a 20-degree vertical FOV at 1024 px, $f\simeq2904$ px and one pixel near the center subtends about $71$ arcsec. Subpixel fitting is therefore important for arcsecond-class attitude estimates.
+
+\subsection{One-time sky catalog calibration}
+The sky catalog is constructed from actual images of the game sky, not an external astronomical catalog. A dedicated calibration module sweeps known camera poses over latitude rings with overlapping fields and repeats the initial pointing for a closure check. For each detection, the manifest gives $R_{IC}$, so $\vct{r}_j=R_{IC}\vct{b}_j$. Offline MATLAB clustering groups nearby unit directions using a $0.035^\circ$ default angular gate, accepts at most one observation per independent scan frame, rejects ambiguous clusters, and uses a normalized spherical mean:
+\begin{equation}
+\widehat{\vct{r}}_k=\unit\left(\sum_{j\in\mathcal{C}_k}\vct{r}_j\right).
+\end{equation}
+Retention normally requires two independent views. Store catalog ID, vector, brightness, provenance and repeat scatter. The repeated view is not added as a survey observation; mutual nearest centroid matches quantify closure. Good positional closure among matches does not guarantee completeness. Lighting changes can leave the same directions recoverable but alter the detected population; weak match fraction warrants caution.
+
+In the user's initial full-sky survey, 423 images yielded 648,854 clean observations and 183,565 retained catalog entries. Closure was 372 matches (32.3\%), median 0.033 px and RMS 0.063 px among matches; reported median repeat scatter was 2.64 arcsec. The user identified a lighting change near Kerbin sunset. These numbers establish useful consistency, not a guarantee every catalog entry is correct. Skybox/graphics or camera calibration changes require revalidation.
+
+\subsection{Lost-in-space recognition}
+The use of interstar angles for catalog indexing is related to lost-in-space algorithms such as Pyramid \cite{mortari}; KST uses its own pair search, TRIAD hypotheses and verification, not the published four-star Pyramid procedure. TRIAD is described in Shuster and Oh \cite{shuster}.
+
+The optical solver receives rays, not an inertial pointing hint. Angle between stars is invariant under rotation:
+\begin{equation}
+\gamma_{ij}=\acos(\vct{b}_i^T\vct{b}_j)=\acos(\vct{r}_a^T\vct{r}_b).
+\end{equation}
+MATLAB exports a binary \texttt{KSTIDX01} index with unit vectors, IDs and sorted pair angles and pair-row indices. The prototype used approximately 184k eligible vectors, 8,000 bright seeds and 1.99 million pairs. C\# loads the immutable index and builds a KD-tree for angular-neighbor searches.
+\begin{enumerate}
+\item Choose well-separated pairs from up to 20 of the brightest usable rays. Search sorted reference pair angles within $\pm0.020^\circ$; skip overly dense bins and bound the number of tried seeds.
+\item For each candidate pair and correspondence order, construct orthonormal two-vector bases (TRIAD). Their rotation $R_{IC}=T_I T_C^T$ is a hypothesis. Probe other measured stars against the KD-tree within $0.060^\circ$.
+\item Rank supported hypotheses, resolve one-to-one matches and iteratively tighten the association gate ($0.060^\circ$, $0.030^\circ$, $0.015^\circ$). Refit attitude after each round.
+\item Accept only sufficient mutually consistent observations, small residual and nondegenerate geometry. The base refinement needs at least $\max(12,\lceil0.25N\rceil)$ matches, RMS $\leq28.8$ arcsec and geometry ratio $\geq10^{-5}$. Similar-support distinct candidates can be rejected as ambiguous. The search is bounded, not exhaustive over $SO(3)$.
+\end{enumerate}
+
+\subsection{Wahba attitude solution}
+The objective is the unit-vector least-squares attitude problem of Wahba \cite{wahba}. KST solves it using Davenport's dominant-eigenvector method (reviewed by Markley and Mortari \cite{markleymortari}), rather than the QUEST characteristic-polynomial solver.
+
+For matched pairs, minimize the unweighted loss
+\[\frac12\sum_i\norm{\vct{r}_i-R(q)\vct{b}_i}^2,\qquad\text{or maximize}\qquad\sum_i\vct{r}_i^TR(q)\vct{b}_i.\] The code uses Davenport's quaternion eigenproblem:
+\begin{align}
+A&=\sum_i\vct{r}_i\vct{b}_i^T,&
+\vct{z}&=\sum_i\vct{b}_i\times\vct{r}_i,& t&=\operatorname{tr} A,\\
+K&=\begin{bmatrix}t&\vct{z}^T\\\vct{z}&A+A^T-tI_3\end{bmatrix}.
+\end{align}
+The normalized dominant eigenvector, scalar first, is $q_{IC}$. The Jacobi symmetric eigensolver is implemented in the standalone math core. Star angular fit RMS and geometry are evaluated as
+\begin{equation}
+\epsilon_i=\acos(\vct{r}_i^TR(q)\vct{b}_i),\quad
+\epsilon_{\rm RMS}=c_a\sqrt{\frac{1}{N}\sum_i\epsilon_i^2},\quad
+G_* =\sum_i(I_3-\vct{b}_i\vct{b}_i^T).
+\end{equation}
+Geometry condition is $\lambda_{\max}(G_*)/\lambda_{\min}(G_*)$. A narrow star distribution weakly constrains roll. Fit residual measures relative agreement of matched rays with the catalog, not deviation from true attitude.
+
+\src{\path{KST_build_catalog.m}, \path{KST_build_pattern_index.m}, \path{KST_export_index.m}; KSTCatalog.cs, KSTSolver.cs, KSTMath.cs.}
+\subsection{Tracking modes and MEKF-assisted association}
+Blind recognition is computationally expensive. The original optical tracking mode uses previous identified rays and motion prediction from prior optical attitudes to inherit IDs, then verifies/refits against the full catalog. If unavailable or rejected, perform a blind acquisition. The MEKF-assisted path instead queries catalog stars around the inertial directions predicted from the acquisition-time filter state. Its prior is a frozen copy, not a measurement and not a correction from the image being solved.
+
+Transform the gyro-frame right-error covariance to camera axes using $A_i=R(X_i)$:
+\begin{equation}
+q_{IC_i}^{-}=q_{IG}^{-}X_i^{-1},\qquad P_C=A_iP_{\theta}A_i^T
+\end{equation}
+(with applicable mounting uncertainty allowance). For a candidate catalog ray expressed in predicted camera coordinates, let $x=b_x/b_z$, $y=b_y/b_z$. Projection derivative for a right-multiplicative attitude error is
+\begin{equation}
+J=f\begin{bmatrix}xy&-(1+x^2)&y\\-(1+y^2)&xy&x\end{bmatrix},\qquad
+S_{\rm px}=JP_CJ^T+\sigma_{\rm px}^2I_2.
+\end{equation}
+Test measured-minus-predicted pixel displacement $\vct{d}$ using $\vct{d}^TS_{\rm px}^{-1}\vct{d}\leq g^2$. Default $g=3.5$, $\sigma_{\rm px}=0.8$ px. Reject windows whose major semi-axis $g\sqrt{\lambda_{\max}(S_{\rm px})}$ exceeds 12 px; do not shrink them arbitrarily. Search-prior cap (300 arcsec) is distinct from the control validity cap. A small extrapolation ahead of the latest gyro sample (0.05 s default) is allowed with conservative inflation.
+
+\begin{figure}[ht]
+\centering
+\begin{tikzpicture}[scale=.85,font=\small]
+\fill[pale] (-4,-2.1) rectangle (4,2.1);
+\draw[gray!50] (-4,-2.1) grid[step=.5] (4,2.1);
+\draw[blue,thick] (-2.8,-1.6) rectangle (2.8,1.6);
+\draw[blue,very thick,rotate=22] (0,0) ellipse (2.45 and .75);
+\fill[ink] (0,0) circle (.08) node[below right]{prediction};
+\fill[blue] (1.1,.53) circle (.10) node[above right]{candidate A};
+\fill[red!70!black] (-.5,1.35) circle (.10) node[above left]{candidate B};
+\draw[->,thick] (0,0)--(1.1,.53);
+\node[anchor=west,font=\footnotesize] at (4.15,1.15) {A: inside ellipse};
+\node[anchor=west,font=\footnotesize] at (4.15,.6) {B: outside ellipse};
+\node[anchor=west,font=\footnotesize] at (4.15,-.55) {Rectangle: ROI search};
+\node[anchor=west,font=\footnotesize] at (4.15,-1.1) {Ellipse: ID gate};
+\end{tikzpicture}
+\caption{Conceptual projected uncertainty ellipse. Inside the rectangle alone is not enough to assign a catalog ID; the exact Mahalanobis test and optical verification are required.}
+\end{figure}
+
+The matcher considers all catalog rows in bounded radius queries (overflow skips the observation), rejects near ties, enforces unique IDs and requires at least 12 tentative matches. It applies Wahba and bounded hypotheses, then independently confirms final pairs. Assisted quality gates include at least 12 and 35\% optical inliers, at least 8 and 50\% of tentative exact pair associations confirmed, bounded correction, fit residual and geometry. A periodic blind check after 30 assisted successes (default) and NIS rejection-triggered recovery limit false-prior lock-in.
+
+\subsection{Predictive region-of-interest (ROI) centroiding}
+Project up to 80 stars identified in the last solved image using the new MEKF prior. Each projected uncertainty ellipse defines a padded peak-search rectangle. Compute the same background, noise, smoothing and centroid operations only where needed; context halos preserve local neighborhood behavior, reflection at detector edges and original global pixel coordinates. Deduplicate peaks from overlapping ROIs. A global grayscale conversion still reads the image.
+
+ROI success requires at least 30 confirmed IDs, at least 60\% of projected windows confirmed, angular RMS $\leq10$ arcsec and condition $\leq250$ (default). If the ROI attempt fails, solve the \emph{same image} with the original full-frame detector; do not publish two measurements. Full-frame refresh after 10 ROI successes discovers new stars. Blind checks bypass both ROI and MEKF association. Comparison mode reprocesses the same image, reports shared IDs and centroid/quaternion disagreement, and is slower; disable it for performance tests.
+
+The final optical quaternion is always calculated from measured rays and catalog vectors, not a blend of the MEKF prediction and optical solution. Prior selection still induces statistical dependence and can lead to wrong associations. No information from the simulated truth attitude may enter recognition.
+\src{KSTSolver.Tracking.cs, KSTSolver.Mekf.cs, KSTSolver.Roi.cs, KSTCentroid.Roi.cs; optical estimator bridge.}
+
+\section{Gyroscope and attitude state estimation}
+\subsection{Simulated rate transducer}
+The stochastic noise terms approximate effects that are commonly characterized by Allan variance/deviation in physical inertial sensors \cite{allan}.
+
+Let $q_{IG,k}$ denote the true mount rotation used \emph{inside the sensor emulator only}. The equivalent ideal interval-average gyro rate is
+\begin{equation}
+\vct{\omega}_{\rm ideal,k}=\frac{\Log(q_{IG,k-1}^{-1}q_{IG,k})}{\Delta t}.
+\end{equation}
+A gyro model experiences bias, white rate noise, saturation and quantization. With independent standard normal vectors $\vct{n}_{b,k},\vct{n}_{g,k}$, set
+\begin{align}
+\vct{b}_{k+1}&=\vct{b}_k+\sigma_b\sqrt{\Delta t}\,\vct{n}_{b,k},\\
+\vct{\omega}_{m,k}&=\vct{\omega}_{\rm ideal,k}
++\frac{\vct{b}_k+\vct{b}_{k+1}}2+\frac{\sigma_g}{\sqrt{\Delta t}}\vct{n}_{g,k}.
+\end{align}
+Apply finite full-scale clipping and rate quantization. Each sample carries epoch, sequence, health and measured vector. Saturated/invalid samples are not valid navigation inputs. Representative model defaults: 50 Hz request, startup bias 30 deg/h (one sigma per axis), angle random walk (ARW) 0.05 deg/$\sqrt{\rm h}$, bias random walk 10 (deg/h)/$\sqrt{\rm h}$, range $\pm250$ deg/s, LSB $0.0001$ deg/s. Convert to radians and seconds before use. Seeded noise is useful for repeatability; use many seeds for statistical validation. The bias does not evolve over unavailable intervals in this prototype. Temperature, scale factor, flicker and cross-axis coupling are not included.
+
+\subsection{MEKF state and process model}
+The estimator combines Kalman filtering principles \cite{kalman} with the multiplicative quaternion/local error representation used in spacecraft attitude filters \cite{markley,crassidis}. The equations below specify KST's conventions and approximations.
+
+The nominal state has a unit quaternion and estimated gyro bias:
+\begin{equation}
+\widehat{x}=(\widehat{q}_{IG},\widehat{\vct{b}}),\quad
+\delta\vct{x}=\begin{bmatrix}\delta\vct{\theta}\\\delta\vct{b}\end{bmatrix},\quad
+q_{IG}=\widehat{q}_{IG}\Exp(\delta\vct{\theta}),\quad
+\vct{b}=\widehat{\vct{b}}+\delta\vct{b}.
+\end{equation}
+The MEKF has 6 error states rather than an unconstrained four-component quaternion covariance. $P$ is a symmetric $6\times6$ covariance whose blocks retain attitude, bias and cross-covariance. Using measured rate minus bias,
+\begin{equation}
+\widehat{\vct{\omega}}=\vct{\omega}_m-\widehat{\vct{b}},\quad
+\widehat q_{k+1}=\widehat q_k\Exp(\widehat{\vct{\omega}}\Delta t),\qquad
+\widehat{\vct b}_{k+1}=\widehat{\vct b}_k.
+\end{equation}
+For the right-multiplicative perturbation, the first-order error dynamics and process covariance density are
+\begin{align}
+\delta\dot{\vct{x}}&=F\delta\vct{x}+\vct{w},&
+F&=\begin{bmatrix}-\crossmat{\widehat{\vct{\omega}}}&-I_3\\0&0\end{bmatrix},\\
+Q_c&=\operatorname{diag}(\sigma_g^2 I_3,\sigma_b^2 I_3),&
+P_{k+1}^-&=\Phi P_k^+\Phi^T+Q_d,\\
+\Phi&=\exp(F\Delta t),&
+Q_d&=\int_0^{\Delta t}e^{F\tau}Q_ce^{F^T\tau}\,d\tau .
+\end{align}
+These equations show the underlying continuous model. The implementation adds an approximate quantization-noise contribution and uses short Taylor substeps and Simpson integration to discretize covariance rather than requiring a general matrix exponential. Bias uncertainty generates attitude uncertainty during coasting, even with no apparent rotation.
+
+\subsection{Optical measurement update}
+For tracker $i$, convert $q_{IC_i}$ using Eq.~\eqref{eq:mount}. The camera measurement covariance is
+\[R_C=\operatorname{diag}(\sigma_{\rm cross}^2,\sigma_{\rm cross}^2,\sigma_{\rm roll}^2)\quad [\mathrm{rad}^2].\]
+Initial tuning values are 1, 1, and 3 arcsec (one sigma). Rotate into gyro axes and include applicable per-camera mounting allowance:
+\begin{equation}
+R_i=A_i^TR_CA_i+\sigma_{m,i}^2I_3,\qquad A_i=R(X_i).
+\end{equation}
+The first valid optical fix initializes $\widehat q$; bias starts at zero with startup covariance. Later updates at the optical acquisition epoch use
+\begin{align}
+\vct{z}&=\Log\big((\widehat q^-)^{-1}q_{IC_i}X_i\big),&
+H&=\begin{bmatrix}I_3&0\end{bmatrix},\\
+S&=HP^-H^T+R_i,&
+\operatorname{NIS}&=\vct{z}^TS^{-1}\vct{z},\\
+K_f&=P^-H^TS^{-1},&
+\delta\widehat{\vct{x}}&=K_f\vct{z}.
+\end{align}
+Reject observations with NIS above the configured gate (16.266 by default, nominal 99.9th percentile of $\chi^2_3$). Inject accepted corrections:
+\begin{align}
+\widehat q^+&=\widehat q^-\Exp(\delta\widehat{\vct{\theta}}),&
+\widehat{\vct b}^+&=\widehat{\vct b}^-+\delta\widehat{\vct b},\\
+P_J&=(I-K_fH)P^-(I-K_fH)^T+K_fR_iK_f^T,\\
+P^+&=G_rP_JG_r^T,&
+G_r&=\operatorname{diag}(J_r(\delta\widehat{\vct{\theta}}), I_3).
+\end{align}
+The Joseph form preserves numerical covariance structure; the right Jacobian resets covariance to the new tangent point:
+\begin{equation}
+J_r(\vct{\phi})=I-\frac{1-\cos\theta}{\theta^2}\crossmat{\vct{\phi}}+
+\frac{\theta-\sin\theta}{\theta^3}\crossmat{\vct{\phi}}^2.
+\end{equation}
+Use the Taylor limit for small $\theta$. A rejected fix does not inject its correction or erase the estimated gyro bias.
+
+\subsection{Delayed and multiple-camera fusion}
+Delayed sensor arrivals are an out-of-sequence-measurement problem \cite{barshalom}. KST implements bounded chronological replay of its nonlinear filter history; it is not an implementation of the cited analytic exact linear tracking update.
+
+Figure~\ref{fig:replay} illustrates the delayed-correction mechanism. All trackers share a single gyro, computer and catalog frame. Each calibrated source supplies its own source ID, acquisition UT, quaternion, fit quality and mount allowance. A bounded history of gyro increments and accepted optical checkpoints supports delayed corrections. The original history is 20 s; the multiple-tracker extension retains up to 256 accepted optical checkpoints and allows out-of-order arrivals up to 3 s behind the latest optical epoch by default.
+\begin{figure}[!ht]
+\centering
+\resizebox{\linewidth}{!}{%
+\begin{tikzpicture}[x=1.15cm,y=1cm,font=\small]
+\draw[->,thick] (0,0)--(10,0) node[right]{UT};
+\foreach \x in {1,2,3,4,5,6,7,8,9}{\draw[gray] (\x,-.12)--(\x,.12);}
+\fill[blue] (2,0) circle (.09) node[above=.12cm]{checkpoint};
+\fill[blue] (6,0) circle (.09) node[above=.12cm]{accepted B};
+\fill[ink] (4,0) circle (.09) node[below=.15cm]{late A};
+\fill[blue] (9,0) circle (.09) node[above=.12cm]{latest gyro};
+\draw[->,thick,blue,bend left=24] (9,-.25) to node[below=.4cm]{restore} (2,-.25);
+\draw[->,thick,blue] (2,.65)--(4,.65) node[midway,above]{propagate};
+\draw[->,thick,blue] (4,1.3)--(9,1.3) node[midway,above]{update A, replay B and gyro};
+\end{tikzpicture}}
+
+\caption{Example of out-of-order optical update: a late camera A fix is inserted at its acquisition epoch. Commit only if all replay gates pass.}
+\label{fig:replay}
+\end{figure}
+Sort available observations by capture time and source ID. Reject duplicate/old same-source frames and frames with no history support. For a late frame, restore an earlier state, propagate to its epoch, apply the gated update, replay later accepted measurements and propagate back to latest gyro UT. If a replay fails, roll back the entire trial. Distinct cameras can legitimately provide observations at equal epochs. Splitting a gyro interval uses held mean rate and approximate noise independence; this is not exact correlated interval-noise modeling.
+
+\subsection{Uncertainty-based navigation validity}
+The attitude block $P_\theta$ yields the largest principal-axis three-sigma scale
+\begin{equation}
+U_\theta=3c_a\sqrt{\lambda_{\max}(P_\theta)} .
+\end{equation}
+Mount uncertainty is also accounted for conservatively (Section~\ref{sec:mount}). Output is valid only when the selected uncertainty, sensor freshness, covariance, continuity and active/loaded vehicle checks pass. The user tested $\texttt{maxAttitude3SigmaArcsec}=300$ and $30$. The latter is the precision-oriented gate used in subsequent experiments. Loss of optical fixes causes covariance growth; crossing the gate invalidates navigation but does not destroy an otherwise coherent filter. A later NIS-consistent fix can restore validity, preserving bias. Actual gyro loss, reset, packed flight or invalid geometry can require reinitialization.
+
+The principal-axis three-sigma metric is not a simultaneous 99.7\% bound on the 3-D angle. It describes modeled covariance, not truth error. Long outages can violate the small-error model; if blind recovery repeatedly fails the NIS gate, diagnose the cause and deliberately reset when required rather than bypassing the gate.
+
+\src{KSTGyroModel.cs, ModuleKSTGyroscope.cs; KSTMekf.cs, KSTMekf.Multi.cs, KSTMekf.Control.cs; ModuleKSTAttitudeComputer partials.}
+\clearpage
+\section{Geometry calibration and observability}
+\label{sec:mount}
+\subsection{Reference gyro--camera alignment}
+The rotational hand-eye equation is a restriction of the general $AX=XB$ sensor-calibration problem \cite{park}. The robust Huber loss \cite{huber} and damped nonlinear least-squares methods \cite{marquardt} provide mathematical context for the KST joint bias/mount fit.
+
+If both sensors share a known rigid marker alignment, a configured fixed mounting rotation $X=q_{CG}$ is sufficient. For separate arbitrarily oriented sensors the automatic option estimates $X$ without reading their exact live relative poses. Multiple star trackers do not require overlapping FOV, only a common star reference.
+
+For two independently solved camera attitudes at interval endpoints, define the relative camera rotation and the integrated gyro rotation:
+\begin{equation}
+A_i=q_{IC}(t_{i,0})^{-1}q_{IC}(t_{i,1}),\qquad
+B_i(\vct b)=\prod_{k\in i}\Exp((\vct{\omega}_{m,k}-\vct b)\Delta t_k).
+\end{equation}
+Since $q_{IG}=q_{IC}X$, $A_iX=XB_i$. The hand-eye equation gives residual
+\begin{equation}
+\vct{r}_i(X,\vct b)=\Log(A_i^{-1}XB_i(\vct b)X^{-1}).
+\end{equation}
+Jointly fit $X$ and bias (block-specific bias nuisance terms in adaptive mode). A robust Huber loss downweights large residuals; optimize on quaternion tangent space, using independent blind optical images and time-bracketed gyro samples. Motions about one axis leave rotation about that axis unobservable. Adequately separated, signed maneuvers on three axes improve conditioning. During calibration the normal MEKF and attitude controller are off; the driven calibration has its own restricted rate controller and safety checks.
+
+Use every fourth interval as held-out validation, not training. Check motion excitation, fit and held-out residuals, bias/mount observability and uncertainty. Fit covariance comes from the marginalized mount block of the inverse joint information matrix, inflated for model residuals. Adaptive checkpoints (e.g. 12, 24, 36, 48 intervals) accept early only after validation and a precision target (typical 7 arcsec one sigma) pass. Otherwise continue or reject, retaining a previous valid solution. A completed interval count alone is not a success criterion.
+
+\subsection{Preflight metrology prior}
+The optional editor measurement reads static gyro and camera relative geometry. It saves one noisy realization, independent of optical flight measurements:
+\begin{equation}
+X_p=X_{\rm nominal}\Exp(\vct{e}_p),\qquad
+\vct{e}_p\sim\mathcal{N}(0,\sigma_p^2I_3).
+\end{equation}
+The user sets a declared one-sigma metrology precision (e.g. 30, 10 or 5 arcsec); this is a simulation scenario, not measured physical hardware accuracy. Save the quaternion, covariance scale, measurement ID and identity/geometry keys. Repeated measurement on unchanged geometry retains the realization, not a fresh random attempt.
+
+Start with data-only hand-eye fit. If it passes all gates except possibly precision, compare $\Log(X_p^{-1}X_{\rm data})$ against combined covariance using a three-DOF NIS gate. If consistent, reoptimize a MAP objective
+\begin{equation}
+\min_{X,\{\vct b_j\}}
+\sum_i\frac{\rho(\norm{\vct r_i}/\sigma_i)}{s}
++\frac12\frac{\norm{\Log(X_p^{-1}X)}^2}{\sigma_p^2}.
+\end{equation}
+Here $\rho$ is Huber loss and $s$ is conservative empirical noise inflation. The prior enters once; do not feed a previous checkpoint posterior back as a new prior. Marginalize bias through the full inverse information matrix. Gross prior disagreement disables its use in the current flight and falls back to a qualified data-only fit; a bad excitation or held-out test cannot be repaired by a tight prior.
+
+A calibrated flight mount takes precedence. Prior-only navigation is an explicitly enabled alternative. In the persistent gate the mount scale is retained rather than being averaged away by repeated optical fixes. A 30 arcsec prior alone contributes a 90 arcsec three-sigma scale, unsuitable for a 30 arcsec cap. A 5 arcsec prior contributes 15 arcsec and leaves some uncertainty headroom. Saved full fit covariance is available in diagnostics; the navigation implementation employs a conservative scalar mount allowance rather than a full augmented-state correlated mount filter.
+
+\subsection{Prior-aware calibration maneuver planning}
+This is a KST-specific experiment-design heuristic based on local information and marginalization, not a published spacecraft calibration trajectory or a globally optimal planner.
+
+The optional planner selects blocks of 12 accepted intervals (9 training, 3 hold-out). It uses historical information $\mathcal H_0=P_m^{-1}$ from the prior or latest qualified fit, solely for planning; zero if no prior/history. Linearize the hand-eye residual near a consistent fit. For a right mount perturbation and gyro relative rotation $B$, the Jacobian in gyro coordinates is $J_X=R(B)^T-I$. For bias sensitivity, recursively compute
+\begin{equation}
+D_k=\Exp(\vct\phi_k),\quad
+J_{b,k+1}=R(D_k)^TJ_{b,k}-J_r(\vct\phi_k)\Delta t_k .
+\end{equation}
+A candidate interval noise scale reflects two optical fixes, gyro ARW and quantization. With each training pair contributing $J^TWJ$, eliminate the local block bias:
+\begin{equation}
+\Delta\mathcal H=\mathcal H_{XX}-\mathcal H_{Xb}\mathcal H_{bb}^{-1}\mathcal H_{bX},\qquad
+\sigma_{\rm next}=\lambda_{\min}(\mathcal H_0+\Delta\mathcal H)^{-1/2}.
+\end{equation}
+Enumerate up to $3^3\times6=162$ block designs: three rate choices per axis and six axis permutations. Defaults 3.75, 5.5 and 7 deg/s, constrained by original rate and interval safety bounds. Require each admissible block to preserve at least 80\% of baseline worst-axis independent information. Prefer the fastest block predicted to meet the target with margin, otherwise maximize worst-axis precision gain. Baseline is fallback. In shadow mode recommendations are logged but the original sequence runs; active mode executes the selected complete block. Only the nonlinear calibrated fit can accept the result.
+
+\subsection{Secondary trackers and persistent mounting identity}
+For independently solved reference and secondary images, interpolate the reference's gyro attitude to the secondary acquisition UT using shortest-arc SLERP. Under slow motion and tight time brackets, each pair yields
+\begin{equation}
+X_i=q_{IC_i}^{-1}q_{IG,\rm ref}.
+\end{equation}
+Fit a constant quaternion via iterative logarithm/exp mean; check scatter and maximum deviation. The default paired calibration uses 20 pairs, low angular rate (0.15 deg/s), reference bracket no longer than 4 s, optical RMS $\leq10$ arcsec, mount RMS $\leq8$ arcsec and maximum deviation $\leq24$ arcsec. Secondary optical covariance adds a mount allowance (at least the configured floor, initially 3 arcsec, or fit RMS). Shared catalog/mount errors are not truly independent between cameras.
+
+Mounts are persistent and associated with part flight IDs, reference identity, marker/boresight configuration, detector/catalog settings and applicable reference-mount key. Do not transfer saved calibration to a different vehicle or modify geometry without revalidation. Rigid structure is assumed; a key does not detect every flexure or model/skybox change. The new dashboard can display mount state and access calibration operations without hunting for parts.
+\src{KSTTrackerMount.cs, KSTHandEye.cs, KSTHandEyeCheckpoint.cs, KSTMountPrior.cs, KSTMountManeuverPlanner.cs and their integration partials.}
+
+\section{Attitude guidance and reaction-wheel control}
+\subsection{Wheel response identification}
+KST does not assume that the gyro axes align with normalized KSP pitch, yaw and roll or that the vessel inertia is known. It identifies a $3\times3$ wheel-response matrix $B$ (rad/s$^2$ per unit command) during a dedicated unpowered, settled, disarmed experiment. Apply positive and negative pulses $\pm u_p$ independently along each command axis, allow settling, fit gyro-rate slopes away from pulse edges, and estimate
+\begin{equation}
+B=[\vct B_p\ \vct B_y\ \vct B_r],\qquad
+\vct B_j=\frac{\dot{\vct\omega}_{j,+}-\dot{\vct\omega}_{j,-}}{2u_p}.
+\end{equation}
+Opposing pulses reduce constant disturbance bias. Abort if response is weak, nonopposed, ill-conditioned or too few samples are available. Matrix columns encode signed cross-axis effectiveness, not physical torque units. The calibrated matrix is session-specific and not saved as a universal vessel model. Changes to inertia, reference point, wheel authority, staging, articulation or configuration can invalidate it.
+
+\subsection{Quaternion control law}
+Quaternion-based feedback avoids Euler-angle singularities and has longstanding relevance to large-angle spacecraft maneuvers \cite{wie}. KST uses its own bounded rate/acceleration cascade with empirically identified command response, rather than the cited torque feedback law.
+
+At the controller UT, use the predicted gyro attitude $\widehat q$ and bias-corrected measured/predicted gyro rate $\widehat{\vct\omega}$. Desired quaternion $q_d$ maps desired gyro axes to $I$. The relative rotation and error are
+\begin{equation}
+q_e=\widehat q^{-1}q_d,\qquad \vct e=\Log(q_e).
+\end{equation}
+For a fixed reference, the bounded cascade is
+\begin{align}
+\vct\omega_c&=\sat_{\omega_{\max}}(K_a\vct e),\\
+\vct a_c&=\sat_{a_{\max}}(K_w(\vct\omega_c-\widehat{\vct\omega})),\\
+\vct u_0&=B^{-1}\vct a_c,\qquad
+\vct u=\vct u_0\min(1,u_{\max}/\norm{\vct u_0}_\infty).
+\label{eq:control}
+\end{align}
+Here $\sat_l(\vct x)=\vct x\min(1,l/\norm{\vct x})$, with the zero limit. Norm limiting preserves direction; final uniform scaling preserves the requested command-axis ratios. Initial gains were $K_a=0.8$ s$^{-1}$, $K_w=2.5$ s$^{-1}$, with 2 deg/s commanded rate and 4 deg/s$^2$ acceleration caps before subsequent user tuning. For small errors and ideal calibrated dynamics the approximate equation is $\ddot{\vct e}+K_w\dot{\vct e}+K_wK_a\vct e=0$, giving $\omega_n=\sqrt{K_wK_a}$ and $\zeta=K_w/(2\omega_n)$. Actual KSP dynamics also include delays, actuator limits, disturbances and nonlinearities.
+
+A fixed attitude can be requested by snapshotting current estimated $q$, specifying a quaternion, or a relative rotation about a normalized gyro axis $\vct n$: $q_1=q_0\Exp(\vct n\theta)$. A mixed-axis 30-degree rotation is a single angle-axis command (e.g. $\vct n=\unit(1,-1,1)^T$), not three Euler rotations. A new step target replaces the previous target, not a queued maneuver.
+
+\subsection{Time-varying references and feedforward}
+The guidance interface evaluates $\{q_d,\vct\omega_d,\vct\alpha_d,t,\text{progress},\text{complete}\}$ at control UT. Reference rates and accelerations are in desired gyro axes. Move them into actual gyro axes using $q_e$:
+\begin{align}
+\vct\omega_{ff}&=R(q_e)\vct\omega_d,\\
+\vct\alpha_{ff}&=R(q_e)\vct\alpha_d-\widehat{\vct\omega}\times\vct\omega_{ff},\\
+\vct\omega_c&=\sat_{\omega_{\max}}(\vct\omega_{ff}+K_a\vct e),\\
+\vct a_c&=\sat_{a_{\max}}(K_w(\vct\omega_c-\widehat{\vct\omega})+\vct\alpha_{ff}).
+\end{align}
+Suppress acceleration feedforward when the rate reference clips. This is a cascaded feedback/kinematic feedforward law, not a nonlinear torque-optimal trajectory controller. Reference derivatives never serve as sensor measurements.
+
+For a shortest-arc rest-to-rest slew, define $\vct\phi=\Log(q_0^{-1}q_1)$, $s=(t-t_0)/T$ clipped to $[0,1]$, and $p(s)=10s^3-15s^4+6s^5$. Then
+\begin{align}
+q_d(t)&=q_0\Exp(\vct\phi p(s)),\qquad
+\vct\omega_d=\vct\phi\,\frac{30s^2(1-s)^2}{T},\\
+\vct\alpha_d&=\vct\phi\,\frac{60s(1-s)(1-2s)}{T^2}.
+\end{align}
+Rate and acceleration vanish at both endpoints. Choose duration
+\begin{equation}
+T=\max\left(T_{\min},\frac{1.875\norm{\vct\phi}}{\omega_{\lim}},
+\sqrt{\frac{10\norm{\vct\phi}}{\sqrt{3}\alpha_{\lim}}}\right).
+\end{equation}
+Reference caps are fractions of controller authority to leave feedback headroom (initially 75\% rate and 50\% acceleration). A 30-degree reference with 1.5 deg/s peak requires 37.5 s by the rate constraint; the system continues endpoint hold after reference completion. Completion of the reference is not actual vehicle settling.
+
+\begin{figure}[ht]
+\centering
+\begin{tikzpicture}[x=10cm,y=2.2cm,font=\small]
+\draw[->] (0,0)--(1.075,0) node[right]{$s$};
+\draw[->] (0,-.45)--(0,1.18) node[above]{normalized profile};
+\foreach \x/\t in {0/0,.25/0.25,.5/0.5,.75/0.75,1/1}{\draw (\x,-.025)--(\x,.025) node[below=4pt]{\t};}
+\draw[gray!40,dashed] (0,1)--(1,1);
+\draw[blue,thick,domain=0:1,samples=90] plot(\x,{10*\x^3-15*\x^4+6*\x^5});
+\draw[orange!85!black,thick,domain=0:1,samples=90] plot(\x,{16*\x^2*(1-\x)^2});
+\draw[gray,thick,dashed,domain=0:1,samples=90] plot(\x,{3*\x*(1-\x)*(1-2*\x)});
+\node[anchor=west,blue] at (.64,.87) {angle fraction};
+\node[anchor=west,orange!85!black] at (.35,1.12) {rate / peak};
+\node[anchor=west,gray] at (.58,-.35) {signed acceleration (scaled)};
+\end{tikzpicture}
+\caption{Quintic reference derivatives versus normalized time. The acceleration curve is scaled for display; prescribed actual units follow the equations.}
+\end{figure}
+\src{KSTControl.cs, KSTGuidance.cs; ModuleKSTAttitudeController.cs.}
+
+\subsection{Disturbance rejection}
+A misaligned engine thrust line can generate a persistent torque even with gimbal locked. A proportional rate loop may need a finite attitude/rate error before generating the compensating demand. KST adds a gyro-based angular acceleration disturbance observer:
+\begin{equation}
+\dot{\vct\omega}=B\vct u+\vct d,qquad
+\vct d_{\rm raw}=\frac{\vct\omega_{m,j}-\vct\omega_{m,j-1}}{\Delta t_{\rm mid}}
+-\overline{B\vct u}_{\rm weighted}.
+\end{equation}
+The difference is between raw gyro \emph{interval means}, not MEKF bias-corrected predicted rates. The exact integration kernel rises linearly during the old sample, remains one between samples and falls linearly during the new sample; its area is the separation between sample midpoints. The code integrates actual previously issued wheel commands against this kernel, including configured timing alignment. Fixed gyro bias cancels in the difference. Apply first-order filtering,
+\begin{equation}
+\widehat{\vct d}_j=a\widehat{\vct d}_{j-1}+(1-a)\vct d_{\rm raw},\quad a=e^{-\Delta t_{\rm mid}/\tau_d},
+\end{equation}
+with estimate/slew bounds, fresh-sample and history checks. Compensation requests $B^{-1}(\vct a_c-\widehat{\vct d})$, retaining acceleration and command limits. Default disturbance scope is burning and tail settling; it is not used during wheel calibration. A stale or invalid observer is not reused. The estimate captures all unexplained acceleration (including wheel model errors, gyro noise, bias drift and nonlinearities), not a direct measurement of torque or center-of-mass offset.
+\src{KSTControl.Disturbance.cs and controller disturbance partial.}
+
+\section{Control-epoch prediction and uncertainty}
+\label{sec:prediction}
+The controller operates between measurement epochs. It obtains a valid MEKF snapshot with $\widehat q_e,\widehat{\vct b},P_e$ and last mean measured angular velocity $\overline{\vct\omega}$ (bias corrected). Let the last gyro interval be $[s,e]$, length $T=e-s$, control callback $t\ge e$, and $h=t-e$. Constant-rate prediction is $\widehat q(t)=\widehat q_e\Exp(\overline{\vct\omega}h)$; feedback uses the held mean rate. The original callback gap cap was 65 ms. A separate predicted attitude uncertainty cap (initially 75 arcsec) is checked in addition to the sample-epoch gate.
+
+\subsection{Acceleration-assisted attitude and rate}
+The last gyro mean generally differs from rate at interval end when angular acceleration is present. Model the actual normalized commands already issued as a zero-order-held history
+\begin{equation}
+\vct\alpha_m(\tau)=s_B B\vct u_{\rm aligned}(\tau),
+\end{equation}
+where commands are assigned effective timestamps (issue UT plus alignment). Never include commands issued at or after the current prediction epoch. Define
+\begin{align}
+\Delta\vct\omega_e &=\int_s^e\frac{\tau-s}{T}\vct\alpha_m(\tau)\,d\tau,\\
+\Delta\vct\omega_f &=\int_e^t\vct\alpha_m(\tau)\,d\tau,\\
+\Delta\vct\theta &=h\Delta\vct\omega_e+\int_e^t(t-\tau)\vct\alpha_m(\tau)\,d\tau .
+\end{align}
+These piecewise polynomial integrals are evaluated using the issued command history. The candidate endpoint rate and attitude are
+\begin{equation}
+\widehat{\vct\omega}_t=\overline{\vct\omega}+\Delta\vct\omega_e+\Delta\vct\omega_f,\quad
+\widehat q_t=\widehat q_e\Exp(\overline{\vct\omega}h+\Delta\vct\theta).
+\end{equation}
+This one-exponential short-horizon body-frame model omits higher-order noncommuting rotations; validate under aggressive rates. It changes only the read-only control prediction; the persistent MEKF is not advanced by it. Master attitude prediction and rate prediction have separate mode switches.
+
+\subsection{Disturbance-aware mean}
+During a burn, wheel acceleration may largely cancel engine disturbance. The wheel-only predictor could mistakenly extrapolate a large acceleration when the actual net acceleration is near zero. Instead use
+\begin{equation}
+\vct\alpha_{\rm net}(\tau)=s_{\rm obs} B\vct u_{\rm aligned}(\tau)+\widehat{\vct d},
+\end{equation}
+with the observer's own scale/alignment (not the wheel-only predictor's). The filtered disturbance is held constant over the short interval. Its contributions are
+\begin{equation}
+\Delta\vct\omega_d=(T/2+h)\widehat{\vct d},\qquad
+\Delta\vct\theta_d=\tfrac12h(T+h)\widehat{\vct d}.
+\end{equation}
+Update the observer from fresh raw gyro samples before prediction. On ignition/cutoff phase or cumulative throttle changes, use a transient guard (0.30 s default); require a fresh, unclipped and sufficiently consistent observer. Use constant-rate/raw-rate fallback inside disturbance scope if unavailable, off or shadow; do not silently fall back to wheel-only in that scope. Outside scope use normal wheel-only settings.
+
+\subsection{Prediction covariance budget}
+The following budget is a KST-specific conservative short-horizon approximation, complementary to the MEKF covariance. It is not an independently validated stochastic spacecraft dynamics model.
+
+Let $\vct\psi=\overline{\vct\omega}h+\Delta\vct\theta$. For right-tangent error the approximate state Jacobian and state contribution are
+\begin{equation}
+G=\begin{bmatrix}R(\Exp(\vct\psi))^T & -hJ_r(\vct\psi)\end{bmatrix},\qquad
+P_s=GP_eG^T.
+\end{equation}
+With $k_\theta=h(T+h)/2$, mean gyro error $\sigma_m^2=\sigma_g^2/T+\mathrm{LSB}^2/12+\sigma_b^2T/3$ and model acceleration scale $\sigma_\alpha$:
+\begin{align}
+P_g &= h^2\sigma_m^2 J_rJ_r^T,&
+P_a&=k_\theta^2\sigma_\alpha^2 J_rJ_r^T,&
+P_b&=\tfrac13\sigma_b^2 h^3I_3 .
+\end{align}
+The sample attitude--bias cross covariance is retained; the reused gyro and model errors are correlated with the state. The assisted scheme uses a PSD upper-bound construction rather than assuming independent terms:
+\begin{equation}
+s_i=\sqrt{\lambda_{\max}(P_i)},\quad
+P_{\rm ctl}=\sum_{i:s_i>0}\frac{\sum_j s_j}{s_i}\,P_i,\quad
+U_{\rm ctl}=3c_a\sqrt{\lambda_{\max}(P_{\rm ctl})}.
+\end{equation}
+The wheel-only residual model uses a floor and relative error scaled by modeled acceleration, plus an onset guard. The legacy gate is a more conservative heuristic including rate-hold/unknown acceleration inflation. The assisted gate must match the selected mean prediction model.
+
+\subsection{Net disturbance covariance}
+A small net model is not evidence of small component uncertainties. The net model uses a conservative sum of observer white noise, quantization/bias-walk bounds, remaining initialization uncertainty, uncertainty proportional to wheel acceleration, jerk times lag and an empirical mismatch inflation plus floor. The linear noise recursion accounts for shared consecutive samples: for one axis with $v_j=\sigma_g^2/T_j$, $a=e^{-\Delta t/\tau_d}$, $c=(1-a)/\Delta t$, and $C_{j-1}=\operatorname{Cov}(d_{j-1},\eta_{j-1})$,
+\begin{align}
+V_j&=a^2V_{j-1}+c^2(v_{j-1}+v_j)-2acC_{j-1},\
+C_j&=cv_j.
+\end{align}
+Clipping or resets invalidate/restart the uncertainty history. Model terms are engineering allowances (initial floor 0.20 deg/s$^2$, wheel fraction 10\%, jerk 1 deg/s$^3$ and mismatch scale 1). Use the same attitude covariance projection with the net acceleration error bound; never scale the net error solely with the canceled net acceleration. A separate diagnostic rate scale is
+\begin{equation}
+U_\omega=3\left(\sqrt{\lambda_{\max}(P_{bb})}+\sigma_m+
+(T/2+h)\sigma_\alpha+\sigma_b\sqrt h\right);
+\end{equation}
+convert to deg/s for display. This is not a new rate-validity gate; existing hard limits remain.
+
+In active net-covariance mode, select only a valid matching net mean and covariance; during guarded fallback select constant-rate mean and legacy covariance. Shadow evaluates but does not apply. Both sample and selected predicted uncertainties must be acceptable. Bounds are conservative with respect to assumed component uncertainties only; they cannot guarantee true statistical coverage when the model omits effects.
+\src{Control core: Acceleration, Covariance and NetCovariance partials; corresponding controller integration partials.}
+
+\section{Orbital reference frame guidance}
+\subsection{Coherent ideal translational state}
+The orbit adapter evaluates both body-relative position and orbital velocity from the \emph{same} osculating Orbit patch at the requested UT. Swap Y/Z for both KSP Orbit API vectors and apply the world-to-galaxy conversion ($q_{IW}=q_{WI}^{-1}$). This maps coordinate components, not spacecraft attitude. Current body gravitational parameter $\mu$ and bounds are read from KSP. The adapter originally used live position/velocity fields; those could refer to different physics/render epochs. The epoch-fix release moved control to synchronized Orbit evaluations, leaving live data as diagnostics. Check continuity against expected translation, same primary, vacuum, active vessel and time; fail closed on jumps.
+
+Define
+\begin{equation}
+\vct R=\unit(\vct r),\quad \vct P=\unit(\vct v),\quad
+\vct h=\vct r\times\vct v,\quad \vct k=\unit(\vct h),\quad
+\vct T=\vct k\times\vct R.
+\end{equation}
+The stock-like normal convention in the numerical catalog coordinates is $\vct N=-\vct k$, consistent with the KSP axis conversion. Prograde differs from transverse in an eccentric orbit.
+
+\begin{table}[ht]
+\centering\small
+
+\begin{tabularx}{\linewidth}{@{}L{1.45in}Y L{1.25in}@{}}
+\toprule
+\textbf{Reference} & \textbf{Pointing direction $\vct z$} & \textbf{Zero-roll top}\\\midrule
+Prograde / retrograde & $\pm\vct P$ & $\vct N$\\
+Normal / antinormal & $\pm\vct N$ & $\vct R$\\
+Radial out / in & $\pm\unit(\vct R-(\vct R^T\vct P)\vct P)$ & $\vct N$\\
+Zenith / nadir & $\pm\vct R$ & $\vct N$\\
+Transverse / antitransverse & $\pm\vct T$ & $\vct N$\\
+\bottomrule
+\end{tabularx}
+
+\caption{Implemented orbital pointing directions. Radial out/in follows velocity-perpendicular stock-style convention, distinct from true radial zenith/nadir.}
+\end{table}
+Given top datum $\vct y_0$, orthogonalize to $\vct z$, then define $\vct x=\vct y\times\vct z$ and $R_{IP}=[\vct x\ \vct y\ \vct z]$. Apply roll offset on the right about pointing +Z and the fixed gyro-to-pointing mount $q_{PG}$:
+\begin{equation}
+q_{IG,d}=q_{IP}\Exp(\rho\vct e_z)q_{PG}.
+\end{equation}
+The stock control-reference nose is +Y and top is +Z. A proper pointing-basis conversion uses control-frame columns $[-\vct e_x,\vct e_z,\vct e_y]$. A disarmed pointing survey obtains $q_{PG}$ from known relative gyro and selected KSP control reference geometry. The controller does not use absolute world pose as attitude feedback. The dashboard release persists the quaternion and identity and checks its mechanical consistency when arming (default verification tolerance 0.10 deg), including hardware and control-reference identity. Re-measure explicitly if stale. Wheel calibration remains session-specific.
+
+\subsection{Moving orbital rates and capture}
+In ideal two-body motion let $r=\norm{\vct r}$, $v=\norm{\vct v}$, $h_o=\norm{\vct h}$. The rotating radius and velocity directions have angular rates about $\vct k$:
+\begin{align}
+w_R&=h_o/r^2,&
+\dot w_R&=-2(\dot r/r)w_R,\\
+w_V&=\frac{\mu h_o}{r^3v^2},&
+\dot w_V&=(-3\dot r/r-2\dot v/v)w_V .
+\end{align}
+Use $w_V$ for velocity-based directions and $w_R$ for radial/transverse and normal with rotating roll datum. Convert inertial rate and derivative into desired gyro axes using inverse target rotation. The normal nose can stay fixed while the roll reference rotates.
+
+To capture a moving target without a step, let $q_o(t)$ be its full orbital target, $q_0$ current estimated attitude, $\vct\phi=\Log(q_o(t_0)^{-1}q_0)$. With quintic $p$ as above,
+\begin{equation}
+q_d(t)=q_o(t)\Exp((1-p(s))\vct\phi).
+\end{equation}
+The reference begins at the measured attitude and smoothly removes the initial relative rotation over a bounded duration. Its rates include the moving frame and derivative of the relative rotation. After capture it continues tracking $q_o(t)$; it is not a fixed inertial hold. Preview shows full-quaternion and nose errors separately: correct nose direction can still require a large roll maneuver.
+\src{KSTOrbitalGuidance.cs; controller Orbit partial and OrbitalGuidance epoch-fix release.}
+
+\section{Maneuver-node guidance and burn execution}
+\subsection{Frozen node and authorization}
+A stock maneuver node supplies its UT and desired impulse direction/magnitude; KST freezes the inertial vector $\vct D$ in catalog axes, selects a nose/roll reference and plans a capture with sufficient settling lead. A node preview has no authority. Arming validates the earliest node, identity, finite nonzero impulse, valid navigation, wheel and pointing survey, engine geometry, atmosphere/primary/patch, throttle and command bounds. The supported model is one already-activated stock vacuum engine, fixed thrust and vacuum Isp, gimbal locked and nose aligned, no staging. Propulsion telemetry and vessel mass are ideal game data. Before ignition, time and vector edits can invalidate the plan. After commitment, the frozen target is not replaced by the stock node's changing remaining vector; node identity and time remain checked. Abort rather than edit a committed node.
+
+\subsection{Duration, ignition and throttle}
+The effective exhaust speed is $v_e=I_{sp}g_0$. For constant available full thrust $F$ at maximum allowed throttle $u_{\max}$ and initial mass $m_0$, the ideal time and mass to deliver scalar along-impulse $d$ are
+\begin{equation}
+t(d)=\frac{m_0v_e}{Fu_{\max}}(1-e^{-d/v_e}),\qquad
+m(d)=m_0e^{-d/v_e}.
+\end{equation}
+Near cutoff, cap acceleration by remaining forward impulse divided by taper time $\tau$. Solve for the transition and exponential tail; estimate time to cutoff tolerance and time to deliver half of nominal impulse. Set ignition UT to node UT minus predicted half-impulse duration. This centers delivered impulse, not necessarily burn time. Finite targeting can change the schedule (Section~\ref{sec:finite}). The analytic fuel estimate does not guarantee usable propellant.
+
+At the scheduled epoch, only if attitude/rate readiness has persisted and all burn guards pass, apply throttle. The burn executor has waiting, burning, settling and terminal states; it keeps commanding zero throttle while waiting and after cutoff. Missed ignition, invalid navigation or inconsistent coast abort rather than triggering an unplanned late ignition.
+
+\subsection{Closed-loop delivered vector \texorpdfstring{$\Delta v$}{delta-v}}
+Compute gravity at coherent orbital positions $\vct g(\vct r)=-\mu\vct r/r^3$. Integrate non-gravitational increments using the trapezoid:
+\begin{equation}
+\delta\vct v_{ng,k}=\vct v_k-\vct v_{k-1}
+-\tfrac12(\vct g_k+\vct g_{k-1})\Delta t_k,\qquad
+\vct V_{\rm delivered}=\sum_k\delta\vct v_{ng,k}.
+\label{eq:dv}
+\end{equation}
+Start before the first nonzero throttle and accumulate through tail settling. Engine impulse from thrust/mass is separate telemetry, not the primary cutoff measurement. The difference avoids counting the gravity-induced change in velocity as thrust. Accuracy depends on coherent measured game orbit states; this is an ideal translational observation adapter, not an accelerometer. Section~\ref{sec:fidelity} explains why additional gravitational and non-gravitational forces bias the inferred thrust impulse.
+
+For frozen burn axis $\vct d=\unit(\vct D)$, residual $\vct r_D=\vct D-\vct V_{\rm delivered}$, remaining along component $r_\parallel=\vct d^T\vct r_D$, and transverse residual $\vct r_\perp=\vct r_D-r_\parallel\vct d$, command
+\begin{equation}
+u=\clamp\left(\frac{r_\parallel}{(F/m)\max(\tau,2\Delta t)},0,u_{\max}\right)
+\end{equation}
+also bounded by burn acceleration. At $r_\parallel\leq$ along tolerance (0.05 m/s initial default), permanently cut throttle and observe the tail. Require small full vector norm (0.20 m/s initial default) and near-zero thrust before declaring completion. Never command reverse thrust or autonomously reignite a failed residual. A persistent small thrust mispointing integrates into growing transverse error; wheel pointing alone does not remove accumulated error.
+
+\subsection{Closed-loop vector steering}
+Instead of tracking a fixed direction throughout burn, use its transverse residual to tilt the reference toward the missing vector. To avoid singularity when $\vct r_D\to0$, set
+\begin{align}
+L&=\max(r_\parallel,\,L_{\min},\,a_{\rm available}t_{\rm lookahead}),\\
+\theta&=\min\left(\atantwo(K_v\max(0,\norm{\vct r_\perp}-d_{\rm dead}),L),\theta_{\max}\right),\\
+\vct\phi_{\rm raw}&=\unit(\vct d\times\vct r_\perp)\theta .
+\end{align}
+Zero transverse residual yields zero rotation vector. Use full available acceleration at capped throttle, not taper acceleration, for the lookahead floor. Low-pass filter and rate-limit the inertial swing $\vct\phi$; reference $q_d=\Exp(\vct\phi)q_{\rm frozen}$. This left multiplication tilts the nose while keeping the frozen roll datum consistently transported. Bound steering and effective rate to reserve tracking authority; do not differentiate noisy residuals for feedforward during committed burn. Shadow evaluates but retains original pointing; active selects bounded reference.
+
+The control tick validates context, observes translation once, optionally retargets (next section), computes steering, checks attitude/rate/uncertainty and wheel safety, and only then authorizes throttle. Abort on excess transverse/reverse impulse, lost progress, frame/time jumps, flameout, unexpected hardware, loss of authority, saturation or pointing/rate violation. Rate limits must satisfy readiness rate $\leq$ burn abort rate $\leq$ maximum measured controller rate; increasing tolerances is not a substitute for wheel response or disturbance compensation.
+\src{KSTManeuverNodeGuidance.cs; KSTBurnExecution.cs; controller Maneuver, Burn and VectorBurn partials.}
+
+\section{Finite-duration orbital targeting}
+\label{sec:finite}
+\subsection{Target orbital invariants}
+Finite-thrust targeting is an established onboard guidance design problem; for example, a NASA/Orion targeting study considered iterative finite-thrust correction methods \cite{scarritt}. KST uses its own bounded numerical correction scheme and orbital-invariant objective; this reference is not evidence of identical flight software.
+
+An impulsive node assumes an instantaneous velocity change at one place. A real simulated burn lasts seconds or minutes and changes position, mass and thrust direction during delivery. KST uses a numerical finite-burn model to aim at the \emph{orbit} implied by the original impulse, not merely its vector. Starting with measured $\vct r,\vct v$, coast to node UT; apply $\vct D_{\rm node}$ to obtain $\vct r^*,\vct v^*$. The invariant targets are
+\begin{equation}
+\vct h^*=\vct r^*\times\vct v^*,\qquad
+\vct e^*=\frac{\vct v^*\times\vct h^*}{\mu}-\frac{\vct r^*}{\norm{\vct r^*}} .
+\end{equation}
+The angular momentum $\vct h$ and eccentricity vector $\vct e$ specify plane, shape, size and apsidal direction but not orbital phase. Use
+\begin{equation}
+\vct F(\vct r,\vct v)=
+\begin{bmatrix}(\vct h-\vct h^*)/R_*\\ V_*(\vct e-\vct e^*)\end{bmatrix},\qquad
+R_*=\norm{\vct r^*},\ V_*=\sqrt{\mu/R_*}.
+\label{eq:invariants}
+\end{equation}
+The objective $\norm{\vct F}$ has equivalent m/s units, \emph{not} physical delivered-vector error. The formulation remains defined for circular and equatorial orbits. Six components represent five independent invariants; four burn parameters cannot attain every target exactly.
+
+\subsection{Preflight optimization}
+Trial parameters are correction to the three inertial burn vector components and optionally ignition offset. Build the taper-aware schedule for each trial. Integrate coast and burn with RK4:
+\begin{align}
+\dot{\vct r}&=\vct v,\qquad
+\dot{\vct v}=-\mu\vct r/r^3+(Fu/m)\vct n,\qquad
+\dot m=-Fu/v_e .
+\end{align}
+Here $\vct n$ is constant inertial thrust direction in the forecast. The integrator uses bounded substeps for each phase (initial maxima 2 s coast, 0.25 s burn and $\tau/8$ taper), splits taper onset, refines selected/legacy predictions and checks radial safety corridor. A bounded damped finite-difference Gauss--Newton solve (up to nine iterations, line search) approximates the residual Jacobian $J_F$ and seeks a step
+\begin{equation}
+\delta\vct p=-(J_F^TJ_F+\lambda I)^{-1}J_F^T\vct F.
+\end{equation}
+Evaluate feasible candidates after clipping/backtracking; require improvement or acceptable baseline. The initial bounds are vector correction $\leq\min(10\ \mathrm{m/s},0.1\norm{\vct D_{\rm node}})$, direction change $\leq3^\circ$, ignition offset $\leq10$ s and $\leq80\%$ of original half-impulse time. Reject unsafe forecasts or active final objective above the configured tolerance (0.10 m/s equivalent initial default). The optimizer accounts for cutoff tolerance and may intentionally plan slightly more than the impulsive node value.
+
+\subsection{Online shooting and final verification}
+At a bounded cadence (0.5 simulation s default), start from measured translation, mass and delivered vector; predict the final orbit using remaining impulse. Propose a small change to the total selected inertial $\Delta v$ target using a short bounded solve (up to four iterations). Accept only improved, feasible changes respecting the arming axis, steering cone, remaining impulse and independent transverse envelope. Active online targeting requires active vector guidance. Freeze updates during terminal taper when remaining along impulse falls below the configured floor or acceleration/time-based threshold (initial floor 5 m/s); the freeze is latched. An unsuccessful optimizer leaves the last accepted target unchanged. No new target after cutoff.
+
+Only the total selected vector changes online: the arming schedule/axis, ignition, bounds, timeout and cutoff tolerances remain frozen. Measured impulse and actual osculating orbit are independent verification signals. After settling, a burn can satisfy its delivered-vector tolerance yet miss the original orbit. Finite active success requires measured invariant residual within tolerance and safe final orbit. Log both statuses; an aborted leg cannot be flagged as orbital success. Limitations: central gravity, no atmosphere, no spool/staging, no inter-body transfers or precise terminal phase constraints.
+\src{KSTFiniteOrbitTargeting.cs, ModuleKSTAttitudeController.FiniteOrbit.cs.}
+
+\section{Autonomous orbital maneuver planning}
+\subsection{Goal and two-body propagation}
+The user supplies desired periapsis and apoapsis altitude (or circular altitude) and inclination, optionally preserving current quantities. Convert altitude to radius using the current primary. For measured orbit invariants $\vct h,\vct e$,
+\begin{equation}
+p=\norm{\vct h}^2/\mu,\quad r_p=p/(1+\norm{\vct e}),\quad
+r_a=p/(1-\norm{\vct e}),\quad a=(r_p+r_a)/2,\quad n=\sqrt{\mu/a^3}.
+\end{equation}
+Use the numerical equatorial pole of the primary converted to catalog axes, with the Orbit API handedness accounted for (world numerical prograde pole $-Y$). Inclination is $\atantwo(\norm{\vct h\times\vct k_{eq}},\vct h\cdot\vct k_{eq})$. Compare computed inclination to KSP osculating value as a coordinate sanity check, not substitute feedback. Propagate $M=M_0+n(t-t_0)$ and solve Kepler's $M=E-e\sin E$ by bounded bisection. Reconstruct Cartesian states; use radial origin for nearly circular orbit instead of undefined apsidal angles.
+
+\subsection{Candidate maneuver families}
+The impulsive Hohmann transfer and two-body trajectory relations are classical orbital mechanics \cite{hohmann}. KST enumerates its own restricted candidate set and then applies finite-duration corrections.
+
+At an apsis of radius $r$ with intended opposite apsis $b$, use vis-viva:
+\begin{equation}
+a_{\rm tr}=(r+b)/2,\quad
+\vct v_{\rm target}=\sqrt{\mu(2/r-1/a_{\rm tr})}\;\unit(\vct h\times\vct r),
+\quad \Delta\vct v=\vct v_{\rm target}-\vct v.
+\end{equation}
+Compare first apsis and desired endpoint choices; one or two burns adjust both apsides or circularize. For circular initial orbits the first burn phase is free. For inclination change at either suitable equatorial crossing, preserve radial velocity and transverse speed while rotating the transverse direction into the desired plane. An inclination-only change does not prescribe RAAN. The planner evaluates plane-first versus shape-first orders, initial/target apses and node choices, up to 16 nominal combinations, maximum three planned legs. Rank by summed impulsive $\Delta v$, tie-break fewer burns and earlier finish. Move epochs by whole periods when needed for capture/ignition lead.
+
+\begin{figure}[ht]
+\centering
+\begin{tikzpicture}[scale=1.1,font=\small]
+\fill[blue!20] (0,0) circle(.55);
+\draw[gray,thick] (0,0) circle(1.5);
+\draw[blue,thick] (0,0) circle(2.7);
+\draw[orange!80!black,thick,dashed] (.6,0) ellipse (2.1 and 2.0125);
+\draw[->,thick,ink] (-1.5,0)--(-1.5,-.7);
+\draw[->,thick,ink] (2.7,0)--(2.7,.7);
+\fill[ink] (-1.5,0) circle(.05) node[left=.1cm]{1};
+\fill[ink] (2.7,0) circle(.05) node[right=.1cm]{2};
+\node[anchor=west,gray] at (3.2,1.1){Initial circular orbit};
+\node[anchor=west,orange!80!black] at (3.2,.5){Transfer ellipse};
+\node[anchor=west,blue] at (3.2,-.1){Target circular orbit};
+\node[anchor=west,ink] at (3.2,-.7){1: raise apoapsis};
+\node[anchor=west,ink] at (3.2,-1.15){2: circularize};
+\end{tikzpicture}
+\caption{Conceptual two-impulse Hohmann-like raise (not to scale). The finite-burn executor corrects the nominal impulses and verifies the achieved orbital invariants.}
+\end{figure}
+For circular radii $r_1,r_2$, the nominal Hohmann values are
+\begin{align}
+\Delta v_1&=\sqrt{\mu/r_1}\left(\sqrt{2r_2/(r_1+r_2)}-1\right),\\
+\Delta v_2&=\sqrt{\mu/r_2}\left(1-\sqrt{2r_1/(r_1+r_2)}\right),\\
+t_{\rm coast}&=\pi\sqrt{\frac{[(r_1+r_2)/2]^3}{\mu}}.
+\end{align}
+These expressions are for an impulsive raise; actual schedules include mass, taper and finite orbit corrections. Enforce bound safe orbits, periapsis above surface/atmosphere plus clearance and apoapsis within SOI fraction (98\% default), duration/thrust/acceleration, route budgets and horizon. Engine fuel/time estimates advance model mass. Internal immutable maneuver source supplies vector and epoch directly to the same executor as stock nodes; no stock node is required. Preview costs no authority. Next-leg-only arming and full mission are distinct requests.
+
+No Lambert solver, target RAAN/phase matching, combined-plane-plus-apsis optimization, general minimum-fuel optimization, moon encounters, escape, interplanetary transfer or docking currently exists. This is a restricted candidate family for same-primary bound orbits.
+
+\src{KSTAutonomousOrbitPlanning release core and controller Autonomous partial.}
+
+\section{Autonomous mission management}
+\subsection{Mission state machine}
+The mission manager does not contain a second throttle or attitude controller. It owns the authorization policy, uses the planner and existing burn executor, then replans from independently verified measured orbit after each leg. It freezes the requested goal, settings and budget at mission authorization. Only the Executing phase grants burn/rotation authority via the executor. No hidden retry after failed verification.
+\begin{figure}[ht]
+\centering
+\resizebox{\linewidth}{!}{%
+\begin{tikzpicture}[x=1cm,y=1cm,font=\small,
+b/.style={draw=blue,fill=pale,rounded corners=2pt,text width=2.35cm,align=center,minimum height=.85cm},
+a/.style={-{Stealth[length=2mm]},draw=blue,thick}]
+\node[b] (p) at (0,0){Planning};
+\node[b] (arm) at (3.2,0){Arming};
+\node[b] (exe) at (6.4,0){Executing};
+\node[b] (r) at (9.6,0){Reacquiring};
+\node[b] (coast) at (0,-2){Coasting};
+\node[b] (return) at (3.2,-2){Returning};
+\node[b] (complete) at (0,1.65){Complete};
+\node[b,fill=red!6,draw=gray] (fail) at (6.4,-2){Suspended /\\Aborted};
+\draw[a] (p)--(arm);\draw[a] (arm)--(exe);\draw[a] (exe)--(r);
+\draw[a] (r.north)--++(0,.9)-| (p.north east);
+\draw[a] (p)--(coast);\draw[a] (coast)--(return);
+\draw[a] (return.south)--++(0,-.6)-|(r.south);
+\draw[a] (p)--(complete);
+\draw[a,dashed,draw=gray] (exe)--(fail);
+\draw[a,dashed,draw=gray] (return)--(fail);
+\end{tikzpicture}}
+
+\caption{Simplified mission state transitions. Any relevant failed safety or authorization check can suspend/abort progression. Completion requires verified final goal; a nominal plan is not a committed queue.}
+\end{figure}
+
+
+\begin{tabularx}{\linewidth}{@{}L{1.2in}Y@{}}
+\toprule
+\textbf{State} & \textbf{Responsibility and exit condition}\\\midrule
+Planning & Read measured orbit, compare goal; select admissible nominal route, check reserve/lead. If goal met, complete.\\
+Coasting & No FlyByWire or throttle ownership; monitor geometry, orbit, hardware and warp.\\
+Returning & Return to normal speed early; await unpacked physics flight.\\
+Reacquiring & New navigation epoch after unpack/recovery; require fresh optical fixes, stable valid gyro/MEKF and low rate, unchanged hardware, mass and orbit consistency.\\
+Arming & Recompute corrected first-leg schedule and validate actual lead, safety, reserve and readiness.\\
+Executing & Burn executor owns commands, monitors feedback, settles, evaluates actual impulse and orbit.\\
+Complete & All goal tolerances and accounting satisfied; no more automatic progression.\\
+Suspended / Aborted & Stop automatic progression, relinquish authority, report reason. Explicit recovery/resume policy; never continue a failed leg invisibly.\\
+\bottomrule
+\end{tabularx}
+
+
+\subsection{Warp, pre-wake and navigation reacquisition}
+Warp is permitted only during unarmed coast. Compute
+\begin{equation}
+t_{\rm wake}=t_{\rm ignition,nom}-t_{\rm capture,lead}-t_{\rm reacq,timeout}-t_{\rm margin}.
+\end{equation}
+The lead includes worst-case bounded capture and finite timing reserve. Select a stock normal-warp rate up to the user cap (default 50x; allowed max 100x), preserving at least five nominal wall seconds to wake. Step down as wake nears; do not increase rate again within same coast. Return to 1x and unpack early. Validate same vessel, stage, engine, primary, no competing stock node, safe orbit and expected mass. No attitude covariance or sensor session is assumed valid across packed flight, even though wheel calibration identity can be retained for the same mission vessel.
+
+Reacquisition requires at least two distinct accepted optical acquisition times strictly after recovery, fresh optical age (5 s default), valid gyro/MEKF in a single new epoch, low rate and stable dwell (2 s default). Invalidity/gaps/reset restart dwell; timeout (90 s default) suspends rather than proceeding blind. Before arming, the dashboard release also validates stored pointing survey so missing/invalid mount cannot surprise the mission after a long warp. There is no automatic mission continuation after a scene reload.
+
+\subsection{Budget accounting}
+Scalar mission delivered impulse is a path sum, not the magnitude of the vector sum of geographically different burns:
+\begin{equation}
+D_{\rm path}=\sum_k\norm{\delta\vct v_{ng,k}},\qquad
+D_{\rm used}=\sum_{\rm legs}\max(D_{\rm path},D_{\rm engine}).
+\end{equation}
+Actual vessel mass loss is charged once per leg. Budget guards account continuously for live expenditure and reserve for one allowable observation gap; route/leg estimates include finite correction and online reserve. These are conservative consumption estimates, not a scan of usable propellant tanks. Check plan count, leg count, maximum elapsed simulation time, engine/mass identity and coast orbit anchors. Start/continue only with valid budgets and verification. Initial mission defaults: 500 m/s, 200 kg, 172800 s, six legs, 20 plans; these are user-configurable scenarios, not recommendations for every craft.
+\src{KSTOrbitMission.cs; ModuleKSTAttitudeController.Mission.cs; latest dashboard mission mount validation.}
+
+\section{Flight dashboard, operational workflow and safeguards}
+\subsection{User interface}
+The flight dashboard is a stock KSP ApplicationLauncher window implemented with Unity IMGUI; it operates on the active loaded vessel. It does not change the estimation/control mathematics. The compact part action window (PAW) retains immediate stop/abort actions and exposes legacy controls. Closing the dashboard does not stop an ongoing mission or sensors. Hiding a camera preview is distinct from stopping imaging.
+
+
+\begin{tabularx}{\linewidth}{@{}L{1.35in}Y@{}}
+\toprule
+\textbf{Area} & \textbf{Functions}\\\midrule
+Overview & Readiness status, control state/commands, wheel calibration, persistent pointing survey. Colored status indicates prerequisites/warnings; readiness is preliminary, not an arming certificate.\\
+Attitude & Hold current/configured quaternion, signed axis and custom-axis slews, smooth trajectory plans.\\
+Orbit / node & Orbital pointing and roll, node preview/engage, burn timing, preview/arm, remaining/cross impulse and throttle.\\
+Mission & Current and desired orbit, preserve switches, budgets, warp controls, plan/next-leg/full mission and suspend/resume/abort.\\
+Modes / logs & Separate OFF/SHADOW/ACTIVE algorithm choices, assisted covariance selection, feedforward, CSV logging and controller tuning.\\
+Telemetry & Opt-in bounded time history of estimated errors, covariance/limits, rates, commands, optical age, impulse and throttle.\\
+Hardware & Individual camera, gyro, computer and preflight module controls and status by part identity; calibration and MEKF controls.\\
+\bottomrule
+\end{tabularx}
+
+
+The controller telemetry ring buffer stores up to 601 samples at approximately 5 Hz simulation time; display spans 15, 60 or 120 s. It records accepted control ticks, not truth and not continuously while disarmed; gaps/reset break the trace. The hardware window offers navigation telemetry independently of controller engagement. CSV logging is independent of plotting. Numerical edits require Apply; controls that change hardware or algorithm state are locked during authority ownership including suspended missions. Safety-sensitive starts/arms are confirmed; emergency stops are immediate. No pilot input lock is intentionally held while controlling.
+
+\subsection{Algorithm selection}
+
+\begin{tabularx}{\linewidth}{@{}L{1.70in}YY@{}}
+\toprule
+Feature & Shadow & Active \\ \midrule
+Acceleration prediction & Compare wheel model against baseline & Use valid assisted quaternion \\
+Angular velocity prediction & Calculate endpoint rate diagnostic & Use valid matching predicted rate \\
+Disturbance rejection & Compare compensated command & Subtract valid disturbance estimate \\
+Net prediction & Compare net model during scope & Use valid net attitude/rate candidate \\
+Net covariance & Evaluate net covariance & Select matching valid net gate \\
+Vector burn guidance & Calculate steering only & Apply bounded steering \\
+Finite orbit targeting & Forecast candidate, retain baseline & Use corrected schedule and allowed retargeting \\
+\bottomrule
+\end{tabularx}
+
+OFF omits the optional path or selects the corresponding safe baseline. In-scope net fallback deliberately uses constant-rate/raw rate. Separate wheel-only assisted covariance and reference feedforward switches remain. Mode changes are normally made while disarmed. The mounting maneuver planner has its own off/shadow/active switch for a new calibration session.
+
+\subsection{Recommended sequence before autonomous flight}
+\begin{enumerate}
+\item Build a rigid craft with at least one optical tracker, one gyro, one attitude computer, one controller and calibrated reaction-wheel authority. For burns use the supported engine configuration. Verify camera catalog/FOV, correct sensor axes and no incompatible control plugins.
+\item Establish reference gyro-camera mounting via static known alignment, valid preflight prior or qualified hand-eye calibration; calibrate secondary mounts if installed. Save persistent surveys. Start gyro and live optical tracking, and enable MEKF. Wait for stable valid output.
+\item With SAS/RCS off and zero throttle, calibrate wheel effectiveness in 1x unpowered flight. Measure orbital pointing mount explicitly. Check readiness status, predicted covariance and rate limits. Do not assume preflight mounting replaces wheel calibration.
+\item Test hold and signed step/smooth slews, alternate cameras and controlled optical loss. Confirm saturation, gyro shutdown and manual override stop behavior. Test a modest burn in validated mode before multi-leg missions.
+\item Preview the desired orbital or mission target. Inspect required lead, predicted fuel, geometry, safety limits, and selected algorithms. Verify propellant availability manually. Arm only with valid navigation, hardware and sufficient authority.
+\item Monitor execution; use immediate Abort/Disengage if unexpected. After settling, verify measured impulse and orbit, then inspect logs and mission state. Resume only through explicit valid authorization.
+\end{enumerate}
+
+\subsection{Configuration and failure triage}
+The supplied defaults are reference points, and previous tests used different local gains, mounts, tolerances and modes. Do not overwrite the validated local configuration with the historical package defaults.
+\begin{longtable}{@{}L{2.10in}L{0.90in}L{3.30in}@{}}
+\toprule
+\textbf{Parameter / quantity} & \textbf{Example} & \textbf{Meaning}\\\midrule
+\endfirsthead
+\toprule
+\textbf{Parameter / quantity} & \textbf{Example} & \textbf{Meaning}\\\midrule
+\endhead
+\path{maxAttitude3SigmaArcsec} & 30 arcsec & MEKF sample validity; not a time cap.\\
+\path{mekfMaxPrior3SigmaArcsec} & 300 arcsec & Separate association prior gate.\\
+Control prediction 3-sigma cap & 75 arcsec & Additional callback-epoch validity.\\
+\path{gyroTimestampLagSeconds} & 0.02 s & Previously validated 50 Hz/1x sync.\\
+\texttt{handEyeDriveFirst\allowbreak CheckIntervals} & 12 & Adaptive minimum when using compatible checkpoint settings.\\
+\path{handEyeDriveTargetSigma_arcsec} & 7 & Mount principal one-sigma precision target.\\
+\texttt{orbitalSurveyVerify\allowbreak Tolerance\_deg} & 0.10 & Relative geometry validation at authorization.\\
+\path{burnAlongTolerance_m_s} & 0.05 & Along-track cutoff tolerance.\\
+\path{burnVectorTolerance_m_s} & 0.20 & Completed vector residual tolerance.\\
+\path{burnAbortRate_deg_s} & 0.5 deg/s & Original default; must lie between node-ready rate and max measured rate.\\
+\path{burnMaxAcceleration_m_s2} & 15 & Translational acceleration cap, not the angular acceleration cap.\\
+Finite target tolerance & 0.10 m/s & Equivalent invariant residual, not delivered vector.\\
+\path{missionMaxWarp} & 50 & Max selected normal warp.\\
+\bottomrule
+\end{longtable}
+
+
+\begin{tabularx}{\linewidth}{@{}L{1.7in}Y@{}}
+\toprule
+\textbf{Symptom} & \textbf{Investigate before loosening limits}\\\midrule
+Insufficient optical fixes & FOV/catalog match, skybox change, occlusion, brightness, centroid/ROI fallback, acquisition cadence and NIS.\\
+High attitude uncertainty & Gyro health and epoch continuity, mount prior/fit sigma, optical age, sample vs predicted covariance and selected predictor.\\
+Burn attitude/rate abort & Actual command clipping, B conditioning, thrust misalignment/COM, obstruction, observer scope/guard and rate gain. Reduce throttle or improve authority.\\
+Invalid burn preview & Nonzero finite node, engine and geometry, readiness/abort/max rate ordering, available lead, duration and safe orbit.\\
+Growing transverse error & Integrating thrust mispointing, geometry, vector steering mode, pointing/rate tracking and coherent translation.\\
+Mission stops after warp & Unpack/reacquisition freshness/epoch, saved pointing survey, changed orbit/mass/engine/reference, lead and remaining budget.\\
+\bottomrule
+\end{tabularx}
+
+
+\section{Verification and demonstrated performance}
+\subsection{Metrics and their meanings}
+\begin{align}
+\epsilon_q&=c_a\norm{\Log(q_{\rm truth}^{-1}\widehat q)},\\
+\epsilon_{\rm bore}&=c_a\acos\big((R(q_{\rm truth})\vct e_z)^T R(\widehat q)\vct e_z\big),\\
+\operatorname{NEES}_\theta&=\delta\vct\theta^TP_\theta^{-1}\delta\vct\theta .
+\end{align}
+Truth metrics need matching epochs and coordinate frames. Boresight uses the optical camera orientation; total attitude also includes roll. NEES uses a right-error truth vector and matching covariance, not optical fit RMS or predicted error at a different epoch. NIS checks observation innovation covariance; NEES checks truth-referenced estimation consistency. For a correctly modeled unbiased 3-DOF Gaussian error they have expected value 3, with individual 95\% and 99\% upper quantiles about 7.81 and 11.34. Individual time samples are correlated; assess multiple independent runs and both over/under-confidence. Principal-axis three-sigma is not a norm confidence interval.
+
+
+\begin{tabularx}{\linewidth}{@{}L{1.7in}Y@{}}
+\toprule
+\textbf{Diagnostic} & \textbf{What it can establish}\\\midrule
+Optical fit RMS & Matched-ray agreement, not absolute orientation error.\\
+C\# vs MATLAB angle & Port equivalence on identical inputs, not independent truth.\\
+Navigation truth error & Actual simulated orientation discrepancy at aligned timestamps.\\
+Estimated pointing error & Controller's belief about tracking; not independent verification.\\
+Delta-v residual & Difference from selected impulse; not target orbital invariant error.\\
+Finite orbit residual & Weighted angular momentum/eccentricity error in equivalent m/s; not physical impulse error.\\
+Actual final orbital elements & Achievement of measured target orbit (KSP ideal translation); not sensor-derived position accuracy.\\
+\bottomrule
+\end{tabularx}
+
+
+\subsection{Earlier flight tests}
+User tests showed initial independent MATLAB optical attitudes typically within a few arcseconds (full error roughly 0.3--2.5 arcsec in the plotted test) and the five-frame C\# validation essentially coincident with MATLAB (C\# truth error approximately 0.25--1.94 arcsec). These are limited tested frames, not global accuracy. The MEKF optical interruption tests showed growing uncertainty in coasting, bias estimation, and recovery after optical fixes; the 30 arcsec gate invalidated output before excessively long coasts and restored it after corrections.
+
+The user validated positive/negative 10-degree single-axis slews and 30-degree combined-axis slews, stable holds, gyro-shutdown disengagement and another spacecraft. The 60-second inertial hold plot showed small true target errors on the order of 0--0.005 deg (0--18 arcsec). Wheel acceleration prediction reduced slew-onset prediction peaks in the reported tests; a stationary hold generated very small model corrections. The disturbance-aware and vector-impulse tests improved burn error behavior. Alternating two calibrated cameras sustained navigation while one was disabled; simultaneous blackout caused uncertainty to rise and output invalidation, then recovered with fresh optical data. Preflight 5 arcsec prior and adaptive 12-interval calibration yielded about 20 arcsec maximum three-sigma navigation uncertainty in the reported test. These descriptions are user-reported observations and approximate plot readings; no universal statistical guarantee follows.
+
+\subsection{Autonomous Hohmann transfer case study}
+The final successful mission log and two control logs provide a quantitative end-to-end example. The craft began in approximately 358 km circular Kerbin orbit and targeted 824 km circular orbit preserving inclination. The mission replanned after the first verified burn and completed both legs. All altitudes below are relative to Kerbin surface (reference radius 600 km).
+
+\begin{table}[ht]
+\centering
+
+\begin{tabularx}{\linewidth}{@{}Yrr@{}}
+\toprule
+\textbf{Metric} & \textbf{Leg 1} & \textbf{Leg 2}\\\midrule
+Nominal planned impulse (m/s) & 179.424653 & 162.419001\\
+Measured scalar delivered path (m/s) & 179.431743 & 162.422009\\
+Estimated duration (s) & 16.745873 & 14.653644\\
+Actual duration (s) & 16.70 & 14.62\\
+Final transverse residual (m/s) & 0.001988 & 0.001695\\
+Final finite orbit residual (m/s equiv.) & 0.001500 & 0.003707\\
+Accepted online refinements & 7 & 5\\
+Measured orbit periapsis (km) & 358.001396 & 824.001038\\
+Measured orbit apoapsis (km) & 824.001133 & 824.005777\\
+\bottomrule
+\end{tabularx}
+
+\caption{Successful mission leg results from recorded control and mission logs, rounded for readability. Delivered path excludes modeled central gravity.}
+\end{table}
+
+\begin{figure}[ht]
+\centering
+\resizebox{\linewidth}{!}{%
+\begin{tikzpicture}[x=.012cm,y=.6cm,font=\small]
+\draw[->] (0,0)--(850,0) node[right]{km};
+\foreach \x in {0,200,400,600,800}{\draw (\x,-.08)--(\x,.08) node[below=4pt]{\x};}
+\foreach \y/\pe/\ap/\lab in {1/358.001465/358.001844/Initial,2/358.001396/824.001133/After leg 1,3/824.001038/824.005777/After leg 2}{
+\draw[gray!35] (0,\y)--(830,\y);
+\draw[line width=2pt,blue] (\pe,\y)--(\ap,\y);
+\fill[blue] (\pe,\y) circle[radius=2pt];
+\fill[orange!85!black] (\ap,\y) circle[radius=2pt];
+\node[anchor=east] at (0,\y){\lab};
+}
+\draw[gray,dashed] (824,0)--(824,3.55);
+\node[anchor=east,gray] at (824,3.65){824 km goal};
+\end{tikzpicture}}
+
+\caption{Measured orbit evolution: blue dot marks periapsis; orange marks apoapsis. Nearly circular points overlap at this scale.}
+\end{figure}
+
+
+\begin{tabularx}{\linewidth}{@{}Y L{2.45in}@{}}
+\toprule
+\textbf{Mission outcome} & \textbf{Recorded result}\\\midrule
+Final phase & Complete; verified final mission orbit\\
+Verified legs / plans & 2 / 3\\
+Periapsis error & +1.038 m\\
+Apoapsis error & +5.777 m\\
+Inclination error & $-0.00000919^\circ$ ($-0.0331$ arcsec)\\
+Cumulative charged delta-v & 341.853752 m/s of 500 m/s budget\\
+Measured mass expenditure & 175.528049 kg of 200 kg budget\\
+Apsis / inclination goal tolerance & 50 m / 0.01 deg\\
+\bottomrule
+\end{tabularx}
+
+
+The final discrepancies are below configured tolerances for this case. The earlier initial mission attempt stopped after warp due to invalid/missing pointing mount; the dashboard release persists and validates this prerequisite before authorization. The successful mission demonstrates two-leg orchestration, warp recovery and finite-target verification on the tested simulated vehicle; it does not prove reliability for all craft, trajectories, or failure modes.
+
+\src{User-supplied logs: \path{KST_20261229_003741_064_-333772.mission.csv}; \path{KST_20261229_004024_171_-333772.control.csv}; \path{KST_20261229_004153_986_-333772.control.csv}.}
+
+\section{Software organization, diagnostics and next steps}
+\subsection{Implementation structure}
+The C\# standalone numerical core uses custom vector/quaternion math, catalog indexing and small matrix solvers independent of Unity. Integration PartModules manage scene cameras, sensor samples, vessel identity, callback authority, GUI and logging. The project has evolved through incremental packages; merge partial classes rather than creating duplicate implementations. The following table is a source map based on the supplied release archives, not a claim that every local repository path is identical.
+
+\begin{longtable}{@{}L{1.95in}L{4.40in}@{}}
+\toprule
+\textbf{Concern} & \textbf{Representative source / release}\\\midrule
+\endfirsthead
+\toprule
+\textbf{Concern} & \textbf{Representative source / release}\\\midrule\endhead
+Catalog survey & \path{ModuleKSTCatalogCalibrator.cs}, \path{KST_build_catalog.m}; CatalogCalibration / LostInSpace.\\
+Optical detector / solve & \path{KSTCentroid.cs}, \path{KSTCentroid.Roi.cs}, \path{KSTCatalog.cs}, \path{KSTMath.cs}, \path{KSTSolver.cs}, solver Tracking/Mekf/Roi partials; PredictiveROI.\\
+Camera integration & \path{ModuleKSTOpticalTracker.cs}, Celestial, Estimator, Multi, Dashboard partials; CelestialImaging / PredictiveROI / MultipleStarTrackers / FlightDashboard.\\
+Gyro and MEKF & \path{KSTGyroModel.cs}, \path{ModuleKSTGyroscope.cs}, \path{KSTMekf.cs}, \path{KSTMekf.Multi.cs}, \path{KSTMekf.Control.cs}, computer integration; GyroMEKF / MultipleStarTrackers / QuaternionController.\\
+Mount calibration & \path{KSTTrackerMount.cs}, \path{KSTHandEye.cs}, \path{KSTHandEyeCheckpoint.cs}, \path{KSTMountPrior.cs}, \path{KSTMountManeuverPlanner.cs}; AutomaticMountCalibration / AdaptiveMountCalibration / PreflightMountPrior / PriorAwareMountPlanner.\\
+Control and guidance & \path{KSTControl.cs}, \path{KSTGuidance.cs}, \path{ModuleKSTAttitudeController.cs}; QuaternionController / AttitudeGuidance.\\
+Prediction and disturbance & KSTControl Acceleration, Covariance, Disturbance, NetCovariance partials; AccelerationPrediction / AccelerationCovariance / AngularVelocityPrediction / DisturbanceRejection / DisturbanceAwarePrediction / DisturbanceAwareCovariance.\\
+Orbital guidance and burn & \path{KSTOrbitalGuidance.cs}, \path{KSTManeuverNodeGuidance.cs}, \path{KSTBurnExecution.cs}, controller Orbit/Maneuver/Burn/VectorBurn partials; OrbitalGuidance\_EpochFix / ManeuverExecution / VectorDeltaVGuidance.\\
+Finite and autonomous targeting & \path{KSTFiniteOrbitTargeting.cs}, controller FiniteOrbit / Autonomous partials; FiniteOrbitTargeting / AutonomousOrbitPlanning.\\
+Mission execution & \path{KSTOrbitMission.cs}, \path{ModuleKSTAttitudeController.Mission.cs}; MissionManagement / FlightDashboard.\\
+Flight windows & \path{KSTFlightDashboard.cs}, \path{KSTDashboardUI.cs}, \path{KSTDashboardTelemetry.cs}, Dashboard partials; FlightDashboard.\\
+\bottomrule
+\end{longtable}
+
+\subsection{Logging and testing strategy}
+Retain data at each layer so regressions can be traced to sensor acquisition, association, filter timing, guidance, control or mission policy.
+
+\begin{tabularx}{\linewidth}{@{}L{1.35in}Y@{}}
+\toprule
+\textbf{Log family} & \textbf{Use}\\\midrule
+PNG / centroids / estimate / truth & Offline replay same pixels and vector solutions; independent truth comparison.\\
+Tracking & Detector/solver mode, optical acquisition time, latency, match counts, geometry/residual, ROI comparison, blind recovery.\\
+Gyro / MEKF / multi & Rate/epoch/bias truth for validation, optical NIS and corrections, delayed replays, sample uncertainty and validity.\\
+Hand-eye / planner & Training and validation intervals, excitation, bias, prior NIS, posterior covariance, candidate information forecast.\\
+Control & Target/estimated attitude, rates, issued commands and limits, prediction/observer/covariance candidates, burn state, vector/finite residual and stop reason.\\
+Mission & Phase transitions, warp, timing, fresh fixes, plans, verified legs, budget and final goal.\\
+\bottomrule
+\end{tabularx}
+
+The MATLAB scripts included with each release read named CSV fields, support truth comparisons when matching logs exist, and plot diagnostic differences. Distinguish log record time, image epoch, gyro interval and prediction epoch. Numerical replay tests check math/edge cases but cannot establish KSP runtime timing, camera behavior or actuation. Suggested regression suite: synthetic centroiding and Wahba, identical-frame MATLAB/C\# replay, gyro/MEKF bias and outages, multiple source out-of-order corrections, tight/wide prior calibrations, slew and hold on multiple vehicles, shadow/active comparisons, single vacuum burn, then mission with warp and deliberately interrupted sensor/engine contexts.
+
+\subsection{Known limitations and development roadmap}
+Sections~\ref{sec:realgnc} and \ref{sec:fidelity} expand these implementation limitations with comparisons to real missions, physical models and a staged verification roadmap.
+
+\begin{itemize}
+\item Skybox calibration, rendered lighting/LOD, obscuration and detector characteristics can change the star population. Catalog systematic errors are shared across cameras; multiple measurements are not truly independent in all conditions.
+\item Mounting is rigid and represented by a fixed quaternion with a conservative uncertainty allowance; no flex/thermal dynamics or joint augmented mount estimation during normal flight.
+\item Gyro simulation and the MEKF are simplified stochastic models. Validate covariance via independent truth/error ensembles. Command-assisted prediction is short-horizon; saturation and fast disturbances invalidate the local linear model.
+\item Single-engine vacuum burns and two-body finite forecasts assume idealized KSP translational/state telemetry. No accelerometer-driven state/position EKF, range/relative pose sensor, thrust vector calibration beyond geometry, staging model or resource-aware propulsion scheduler.
+\item Future rendezvous/docking would require relative position/velocity and pose observations, trajectory planning with time and phase constraints (e.g. Lambert and local relative-motion guidance), translation actuators and collision/approach constraints, plus consistent covariance and independent safety gating. The existing time-varying quaternion guidance interface and mission sequencing are reusable foundations, not an implemented docking system.
+\end{itemize}
+\note{This document describes the provided incremental source releases through Flight Dashboard and the supplied evidence. Unknown local edits, final part.cfg values and the exact compiled DLL are not inferred. Where a threshold is quoted it is a source-release default or labeled test value, not necessarily the user's current setting.}
+
+\clearpage
+\section{Relationship to operational spacecraft GNC}
+\label{sec:realgnc}
+KST is an engineering simulation of an attitude determination and control system integrated with orbital guidance and mission execution. The closest real-world analogy is the architecture of a spacecraft avionics system, rather than a reproduction of any particular flight software. NASA's small-spacecraft GNC technology survey describes the practical complement of star trackers, inertial sensors, reaction wheels, magnetic torquers, thrusters, Sun and horizon sensors, and position/navigation instruments \cite{nasasoa}. Each mission chooses its sensors, actuators, reference frames, autonomy and redundancy according to its environment and requirements.
+
+\subsection{Architecture and algorithm pedigree}
+The main algorithm families in KST have established counterparts in spacecraft attitude estimation and control. The mathematical literature is the basis for understanding the methods; it does not establish that a flight mission uses KST's particular implementation or gains.
+
+\begin{longtable}{@{}L{1.22in}L{2.55in}L{2.57in}@{}}
+\toprule
+\textbf{Function} & \textbf{KST implementation} & \textbf{Flight-system counterpart and distinction}\\\midrule
+\endfirsthead
+\toprule
+\textbf{Function} & \textbf{KST implementation} & \textbf{Flight-system counterpart and distinction}\\\midrule
+\endhead
+Optical attitude & Simulated camera, intensity-weighted centroid, calibrated game-sky catalog, pair-invariant search, TRIAD seed and Davenport fit. & Real star cameras have calibrated optics, detector response and astronomical catalogs; lost-in-space and tracking algorithms use star geometry \cite{liebe,mortari,shuster,markleymortari}.\\
+Inertial fusion & One gyro model, six-state MEKF, independent optical fixes; replay at acquisition epoch. & Quaternion attitude and local error-state filtering are established spacecraft techniques \cite{markley,crassidis}. Actual sensor and timing calibration are more elaborate.\\
+Metrology & Fixed hand-eye rotations, preflight noisy prior, robust batch fit and information-based excitation. & Alignment surveyed on the ground and checked in flight; optical distortion, thermal alignment and bias may require separate identification \cite{park,sun}.\\
+Attitude control & Bounded quaternion-error/rate cascade, measured wheel response, feedforward and net-disturbance prediction. & Quaternion feedback is established \cite{wie}. Physical controllers allocate individual actuator torques, account for momentum storage and flexible-body dynamics.\\
+Orbit navigation & Coherent ideal game orbit vectors; central gravity subtraction. & GNSS, radiometric range and Doppler, accelerometers, ephemerides or optical navigation estimate translation with uncertainty \cite{nasasoa,ds1}.\\
+Burn targeting & Finite RK4 prediction, bounded correction of vector and ignition time, delivered-impulse and final orbit verification. & Finite-thrust targeting and onboard replanning are established design approaches \cite{scarritt}; actual thrust, mass, navigation errors and guidance constraints matter.\\
+Mission execution & Restricted same-primary maneuver family, budget, wait/warp, reacquire and verify each leg. & Flight sequencers and autonomous guidance operate with real time, power, thermal, communications, and fault-management constraints; docking also requires relative navigation \cite{ds1,orbitalexpress}.\\
+\bottomrule
+\end{longtable}
+
+\subsection{Hubble Space Telescope: fine pointing and sensor hierarchy}
+Hubble's pointing control architecture combines gyroscopes, fixed-head star trackers, reaction wheels and Fine Guidance Sensors (FGSs); magnetic torque bars manage stored angular momentum \cite{hubble}. The trackers and gyros provide broad acquisition and spacecraft attitude, after which guide-star tracking provides much finer stabilization of the observatory's scientific line of sight. NASA describes FGS-based pointing stability of about 0.007 arcsec; this represents fine pointing, not a stand-alone star tracker's absolute quaternion error.
+
+\textbf{Connection to KST:} blind acquisition followed by tracking, gyro coasting through an optical outage, feedback to wheels, and multiple optical sources are analogous architectural concepts. KST's ROI still observes the rendered sky with the same general-purpose camera model. It has no dedicated fine-guidance focal-plane sensor, magnetic momentum unloading, structural pointing model or optical-path metrology. Its measured arcsecond-scale errors do not establish equivalent scientific imaging stability.
+
+\subsection{James Webb Space Telescope: precision line-of-sight control}
+JWST uses coarse spacecraft attitude sensing and control together with a Fine Guidance Sensor and fine steering mirror (FSM) to stabilize the optical line of sight. The optical telescope performance report documents routine line-of-sight jitter of approximately 1 milliarcsecond RMS under fine guidance \cite{jwst}. A steering mirror can correct optical angle without commanding the complete mass of the observatory; this is a different controlled output from the spacecraft-body quaternion.
+
+\textbf{Connection to KST:} the combination of a predicted attitude and image-based updates is a useful demonstration of coarse acquisition and tracking. For a simulated precision telescope, add an instrument frame distinct from the rigid-body and camera frames, a low-amplitude high-bandwidth pointing actuator, and a fine-guidance measurement. Include wheel-driven structural jitter and the transfer of structural deformation into the optical path. A perfect bus attitude does not guarantee a perfect focal-plane image.
+
+\subsection{GOES-16 and GOES-17: disturbance isolation and rejection}
+The GOES-R series in-flight line-of-sight assessment documents vibration mitigation, active damping and instrument/spacecraft disturbance coordination. Onboard accelerometers and flight measurements supported model-to-flight comparisons \cite{goes}. In particular, instrument-induced disturbance compensation and structural jitter management are important at the pointing precision required for Earth observation.
+
+\textbf{Connection to KST:} the estimated net disturbance acceleration and command-assisted state and covariance prediction serve a related purpose at the rigid-body level. KST currently learns a low-frequency disturbance from gyro-rate response and does not resolve individual physical sources of torque, flexible modes or high-frequency jitter. On a flexible spacecraft, raising control gain indiscriminately can excite structural modes; control bandwidth and stability margins must be evaluated against the dynamics.
+
+\subsection{Deep Space 1: optical navigation and autonomous maneuvering}
+NASA's Deep Space 1 AutoNav system used camera observations of solar-system bodies against stellar backgrounds to estimate spacecraft location, determine thrust directions and coordinate ion propulsion and attitude control \cite{ds1}. This is autonomous \emph{translational} navigation and guidance, rather than simply solving attitude from a star field. Its long-duration low-thrust mission is not equivalent to KST's short single-engine finite burns.
+
+\textbf{Connection to KST:} both separate navigation, guidance and control and use computed references rather than manually pointing and throttling throughout a maneuver. KST presently relies on ideal KSP position and velocity inputs, uses a restricted set of orbital maneuvers and has no deep-space optical orbit-determination filter. A natural extension is a position/velocity estimator driven by noisy navigation measurements and a force model.
+
+\subsection{Orbital Express: autonomous rendezvous and docking}
+Orbital Express demonstrated autonomous rendezvous and docking in orbit in 2007. Its Advanced Video Guidance Sensor (AVGS) provided relative range/bearing/orientation information from cooperative target features; its flight results were compared with ground characterization \cite{orbitalexpress}. Absolute inertial attitude alone is insufficient to dock: the target's relative six-degree-of-freedom pose, closing rates, navigation uncertainty, collision geometry and relative actuation are essential.
+
+\textbf{Connection to KST:} the time-varying quaternion reference, attitude estimator and mission state machine are reusable. A rendezvous module would additionally plan time-tagged translation targets, estimate relative position/velocity and attitude, allocate translation thrust, and enforce approach and abort constraints. Orbital Express is evidence that such integrated autonomy is feasible, not evidence that KST already implements it.
+
+\subsection{Interpreting pointing and navigation performance}
+\begin{tabularx}{\linewidth}{@{}L{1.4in}L{2.05in}Y@{}}
+\toprule
+\textbf{System} & \textbf{Example quantity} & \textbf{Interpretation}\\\midrule
+KST standalone optical & Approximately 0.25--1.94 arcsec in five C\# validation frames. & Full quaternion truth error on simulated stars, selected frames; includes roll.\\
+KST integrated & About 20 arcsec principal-axis $3\sigma$ after a reported prior-assisted calibration. & Modeled navigation uncertainty, not measured optical jitter or pointing error.\\
+Hubble & About 7 milliarcsec FGS pointing stability \cite{hubble}. & Observatory fine-guidance stability, different observable/reference and conditions.\\
+JWST & About 1 milliarcsec RMS LOS jitter \cite{jwst}. & Optical LOS stability under fine guidance, not absolute bus orientation.\\
+\bottomrule
+\end{tabularx}
+
+To compare a future KST instrument with a real observatory, define the same output, reference, epoch, temporal bandwidth, exposure duration and statistic. Measure absolute pointing error relative to the desired inertial direction separately from relative pointing stability over exposure windows. The rotation magnitude is not interchangeable with the two-axis image-plane jitter; roll has a location-dependent effect. Real metrics also require uncertainty and repeatability across operating conditions, not simply a best-case comparison.
+
+\note{The real-world literature is cited to establish engineering relevance and identify missing physics. KST's original test figures and results remain simulation evidence. None of these comparisons asserts that its code was adopted on a real spacecraft or that the mod is flight-qualified.}
+
+\section{Physical fidelity: simplifications and proposed extensions}
+\label{sec:fidelity}
+A useful simulator distinguishes three things: the actual physical state, the imperfect sensor data made available to the navigation software, and the estimator's internal model. KSP already supplies some vehicle physics (for example, changing mass, part motion, propulsion and, in atmospheric regimes, aerodynamic forces). The KST baseline uses an ideal central-gravity orbit adapter and is intentionally limited to validated vacuum burn conditions; it does not independently implement many detailed disturbances. The proposals below refer to the \emph{KST GNC and sensor models}, not claims that the KSP physics engine has no corresponding effects.
+
+\subsection{Optical imaging, aberrations and detector noise}
+The current star image originates from a game rendering with nominal pinhole projection. Its bright pixels and diffuse galactic background are real inputs to the algorithm, but are not calibrated photon counts from an optical instrument. Real-star centroid errors depend on optical geometry, detector sampling, point-spread shape and photometric signal-to-noise ratio \cite{liebe,sun}.
+
+A more physical simulated focal plane can construct a signed exposure time $T_e>0$ around a mid-exposure epoch $t_c$. For pixel $j$, let $\Phi_i$ denote the expected detected electrons per second from star $i$, $H_j$ the fraction of its point-spread function integrated over that pixel (including sensitivity), and $\vct p_i(t)$ the projected star coordinate. The expected count is
+\begin{equation}
+ \lambda_j=\int_{t_c-T_e/2}^{t_c+T_e/2}
+ \left[\sum_i\Phi_i H_j(\vct p_i(t))+\Phi_{{\rm bg},j}+d_j\right]dt.
+\end{equation}
+Here $d_j$ is dark current and $\Phi_{{\rm bg},j}$ background rate, both in electrons/s. An illustrative measurement model is
+\begin{equation}
+ N_j\sim\operatorname{Poisson}(\lambda_j),\qquad
+ y_j=\operatorname{clip}_{[0,y_{\max}]}
+ \left(\operatorname{round}\big[g(N_j+n_{r,j})+o_j\big]\right),
+\end{equation}
+with read noise $n_{r,j}$, pixel offset $o_j$ and conversion gain $g$ in DN/electron. Full-well charge saturation should be applied before electronic gain if that is the limiting mechanism. This is an optional sensor emulator, not a description of the current game-rendered DN. One could use a calibrated sky texture or extract a high-resolution nominal render and apply approximate PSF, smear and noise; avoid applying additional blur already present in the rendered PSF inadvertently.
+
+\textbf{Optical geometry.} A genuine lens has focal-length/principal-point error, unequal scales, skew, and field-dependent aberrations. A commonly useful first model is radial and tangential image distortion in normalized pinhole coordinates $x=b_x/b_z$ and $y=b_y/b_z$ with $s=x^2+y^2$:
+\begin{align}
+ x_d &= x(1+k_1s+k_2s^2)+2p_1xy+p_2(s+2x^2),\\
+ y_d &= y(1+k_1s+k_2s^2)+p_1(s+2y^2)+2p_2xy,\\
+ u &= c_u+f_x x_d,\qquad v=c_v-f_y y_d.
+\end{align}
+The $k$ and $p$ coefficients represent radial and decentering distortion; this polynomial is illustrative, not sufficient for every lens \cite{sun}. A calibration procedure must estimate intrinsics and mounting geometry from observations, then inverse-map detections to rays. Spatially varying PSFs can represent defocus, diffraction, coma, astigmatism and field curvature; their asymmetric intensity may shift a centroid relative to the geometric ray. Constant distortion can become embedded in a catalog built using the same defective optics, yielding apparently good closure but biased inertial vectors, especially when stars are observed at other detector locations.
+
+\textbf{Exposure smear and optical jitter.} During a finite exposure, near the boresight the approximate streak length in pixels is
+\begin{equation}
+ \ell_{\rm smear}\simeq f\,\norm{\vct\omega_\perp}\,T_e,
+\end{equation}
+where $f$ is in pixels and the angular rate transverse to the boresight is in rad/s. Off-axis stars also smear during roll. For the existing 20-degree, $1024\times1024$ configuration, $f\simeq2904$ px; a 2 deg/s transverse slew and illustrative 20 ms exposure yield about 2.0 px of smear, comparable to a compact star image. Bright streaks may pass the detector yet have biased cycled centroids, or fail morphology gates. Timestamping at exposure start rather than the photon-weighted mean produces a systematic attitude error. For rolling shutters, pixel rows have different exposure epochs.
+
+\textbf{What else matters.} Add spatial sensitivity variation (PRNU), dark current, read noise, hot/dead pixels, defective columns, transient radiation hits, charge saturation and blooming, reflections, stray light, scattering and a physically calibrated exclusion angle for bright objects. KST already renders planet/Sun occlusion and rejects saturated or crowded observations, but rendering an occulting disk is not equivalent to modeling baffle rejection or an irradiance-dependent detector response. A tracker may lose useful stars while the bright body is outside its nominal FOV.
+
+Real star catalogs also represent sky directions and brightness at a reference epoch; proper motion, parallax, observer-velocity aberration and identification ambiguity matter at high angular accuracy. JPL's SPICE stellar-aberration correction uses the observer's velocity to determine apparent direction \cite{spice}. To first order in $\norm{\vct v}/c$, the apparent direction offset is approximately the projection of $\vct v/c$ perpendicular to the geometric star ray. An observer moving at 30 km/s relative to the catalog inertial frame can thus have up to approximately 21 arcsec of first-order aberration. KST's static artistic sky is not a physical astronomical catalog, so this correction belongs to an explicitly enabled physical sky model and should not be applied to an unmodified game texture by default.
+
+\subsection{Gyroscope, accelerometer and timing effects}
+The existing gyro includes startup bias, per-sample rate noise, bias random walk, clipping and quantization. A physical inertial measurement unit may also have scale factors, axis nonorthogonality, acceleration sensitivity, colored noise, temperature dependence, and mounting flexure. A possible extended gyro transducer is
+\begin{equation}
+ \vct\omega_m=(I+M_g)\vct\omega_G+\vct b_0+\vct b_T(T)
+ +\vct b_c+G_g\vct f_G+\vct n_g .
+\end{equation}
+$M_g$ includes scale and cross-axis errors, $G_g$ maps specific force into rate error, and $\vct b_c$ is a slowly varying stochastic component, e.g. $\dot{\vct b}_c=-\vct b_c/\tau_b+\vct w_b$. Vibration rectification can introduce rate bias depending on the spectrum/amplitude of translational acceleration. Do not count white rate noise, integrated angle random walk and bias drift twice. Allan deviation of long stationary records is a standard way of distinguishing noise processes and fitting an inertial sensor model \cite{allan}.
+
+KST's calibration estimates rigid alignment $X_i$. A physical mount can change with temperature and load,
+\begin{equation}
+ X_i(t)=X_{i,0}\Exp(\vct C_T\Delta T+\vct C_L\Delta L+\vct\theta_{\rm flex}(t)),
+\end{equation}
+where $\Delta L$ is an illustrative structural-load parameter and the perturbation is expressed in the mount's right tangent frame. A mount flex of only $0.01^\circ$ produces 36 arcsec rotation, exceeding the reported 30 arcsec navigation validity scale. Unlike independent pixel noise, this is potentially persistent and common across observations. A realistic uncertainty model either retains a calibrated systematic bound, explicitly estimates slowly varying terms with observable data, or maintains correlated mount errors rather than averaging them away.
+
+Navigation measurement epochs also require a clock model: $t_m=t+b_t+\dot b_t(t-t_0)+n_t$, with offset, drift and jitter. If the time tag is wrong by $\delta t$, pointing error during approximately constant-rate motion is $\delta\theta\simeq\norm{\vct\omega}\lvert\delta t\rvert$. At 2 deg/s, a 1 ms error corresponds to 7.2 arcsec, even with a perfect centroid. KST corrects known processing latency through timestamped replay, but that cannot correct a biased acquisition timestamp. Independent clocks, exposure timing and gyro transport delays need calibration.
+
+\textbf{Translation and specific force.} A future accelerometer part should measure non-gravitational specific force in its own frame, not raw coordinate acceleration. At the center of mass, $\vct f_G=R(q_{IG})^T(\ddot{\vct r}-\vct g_{\rm gravity})$. For a rigidly mounted sensor displaced by $\vct l$ from the center of mass in gyro axes, add
+\begin{equation}
+ \vct f_{\rm sensor,G}=\vct f_G+\dot{\vct\omega}\times\vct l
+ +\vct\omega\times(\vct\omega\times\vct l).
+\end{equation}
+Then rotate to the accelerometer frame and apply its own scale, bias, noise, range and timing models. A constant illustrative $100\,\mu g$ bias ($g_0=9.80665\,\mathrm{m/s^2}$) accumulates nearly $0.098\,\mathrm{m/s}$ velocity error and $4.9\,\mathrm m$ position error in 100 s without correction. This illustrates why accelerometry alone cannot provide indefinitely accurate orbital state and why burn-vector covariance and independent position/velocity measurements matter.
+
+\subsection{Rigid-body dynamics and reaction-wheel momentum}
+The calibrated matrix $B$ maps KSP command values to acceleration for the tested vehicle. It is a practical local plant identification, not a wheel motor or spacecraft inertia model. For a rigid constant-inertia vehicle with internal wheels, one illustrative body-frame dynamics model is
+\begin{equation}
+ J\dot{\vct\omega}+\vct\omega\times(J\vct\omega+\vct h_w)
+ =\vct\tau_{\rm ext}-\dot{\vct h}_w,
+ \qquad \vct h_w=\sum_i J_{w,i}\Omega_i\vct a_i ,
+\end{equation}
+where $J$ is the locked-body inertia tensor, wheel $i$ has spin inertia $J_{w,i}$, speed relative to the body $\Omega_i$ and unit spin axis $\vct a_i$. Wheel acceleration exchanges angular momentum with the spacecraft; the net system angular momentum changes only through external torque. The terms are in physical torque units (N m). A changing mass/inertia or fueled open system requires additional inertia-derivative and angular-momentum-flux terms.
+
+Physical wheels have maximum torque, speed, power, thermal limits, bearings, motor dynamics and finite stored angular momentum \cite{nasasoa}. Even if wheels can reject a sustained torque over a short burn, the required stored momentum grows approximately as $\Delta h\simeq\tau T$. For an illustrative 0.01 N m persistent torque over 100 s, 1 N m s must be stored (vector direction matters). Eventually saturated wheels cannot continue correcting. KST's current command clamping and disturbance estimate do not model this physical momentum storage or unloading, unless an additional game/mod actuator model provides it. A wheel emulator would retain $\Omega_i$, impose torque-speed limits, distribute demanded torque among available axes and monitor remaining momentum margin. In Earth orbit, a magnetic dipole $\vct m$ interacting with field $\vct B_E$ provides torque $\vct\tau_m=\vct m\times\vct B_E$; alternatively, appropriately arranged thrusters can unload momentum. Magnetic torque cannot act parallel to the field and requires orbital geometry and control planning.
+
+\subsection{Vibrations, flexible structures and propulsion disturbances}
+A flexible vehicle is not a single attitude quaternion at all frequencies. Solar arrays, antennas, payload mounts and camera supports have resonant modes. Reaction-wheel dynamic imbalance, motor harmonics, mechanisms, engine oscillation, deployment, and thruster pulses excite these modes. Reaction-wheel micro-vibration models often represent harmonics of wheel speed with amplitudes approximately proportional to speed squared, modified by structural resonances \cite{masterson}. A single disturbance-acceleration observer may reject slow rigid-body effects but cannot recover high-frequency motion above the gyro bandwidth or camera exposure bandwidth.
+
+For each generalized structural mode $j$, a linear reduced-order model is
+\begin{equation}
+ \ddot\eta_j+2\zeta_j\omega_j\dot\eta_j+\omega_j^2\eta_j
+ =\frac{F_j(t)}{m_j},\qquad
+ \delta\vct\theta_C(t)=\sum_j\vct c_j\eta_j(t).
+\end{equation}
+$\omega_j$ is natural angular frequency, $\zeta_j$ damping ratio, $m_j$ effective modal mass under the chosen normalization, $F_j$ generalized force, and $\vct c_j$ the mode-to-camera angular coupling. An illustrative disturbance harmonic is $F_j(t)\propto\Omega_w^2\cos(k\Omega_w t+\phi)$ for nearly constant wheel speed $\Omega_w$, with harmonic order $k$. For a speed sweep, integrate the wheel angle instead of multiplying instantaneous speed by time. The flexible camera orientation is the rigid bus attitude composed with the local flex rotation. Disturbance amplitudes and modal parameters should come from a representative test or model rather than arbitrarily being designated as realistic flight hardware parameters.
+
+For an instrument angular-jitter power spectral density $S_\theta(f)$ (rad$^2$/Hz, one-sided), the scalar band-limited RMS is
+\begin{equation}
+ \sigma_{\rm LOS}=\sqrt{\int_{f_1}^{f_2}S_\theta(f)\,df}.
+\end{equation}
+This provides a meaningful quantity to compare to optical fine-pointing performance. Exposure averaging filters the measured centroid, not necessarily the image blur; unmodeled high-frequency energy can degrade image quality without an apparent low-rate attitude residual. The gyro and image emulator need sufficiently fast internal integration and anti-alias filtering, independent of the GNC update rate. On-orbit microvibration and launch random vibration/shock are different regimes: launch survival and post-launch alignment verification matter, even if the baseline in-game system operates only after launch.
+
+\textbf{Propulsion and fluid motion.} The user observed off-center thrust during burns. A physical model starts with
+\begin{equation}
+ \vct\tau_T=(\vct r_T-\vct r_{\rm CM})\times\vct F_T .
+\end{equation}
+The moment arm can change as fuel drains. Add thrust magnitude dispersion, startup and shutdown transients, gimbal rate/backlash, misalignment, bounded throttle response, and plume impingement. For pulsed RCS, minimum impulse bit, valve delays and torque/translation coupling constrain control. Propellant slosh can be approximated with damped pendular or mass-spring modes, with frequency and participation varying with fill state and acceleration. Studies of the CRAF/Cassini controller design, for example, specifically considered nonrigid dynamics during main-engine burns and pointing \cite{cassini}. Do not infer an exact real engine torque from KST's lumped disturbance estimate. Identify actual acceleration/torque response separately, then validate against independent simulated truth.
+
+\subsection{Orbital perturbations, aerodynamic drag and environmental torque}
+The KST vacuum finite predictor uses $-\mu\vct r/r^3$ and thrust. More complete orbital propagation in a primary-centered inertial frame may use the following force model (see Vallado \cite{vallado} for orbital perturbation theory)
+\begin{equation}
+ \ddot{\vct r}=-\frac{\mu\vct r}{r^3}
+ +\vct a_{J_2}+\sum_b\vct a_{3b}+\vct a_D+\vct a_{\rm SRP}+\vct a_T .
+ \label{eq:extendedorbit}
+\end{equation}
+Here $\vct a_T=\vct F_T/m$ and the other terms are perturbations. Include forces consistent with the selected atmosphere, gravity and ephemeris model rather than adding them to KSP truth twice. Effects also act as spacecraft torque: a report for NASA-ISRO NISAR operations modeled gravity-gradient, atmospheric-drag and solar-radiation-pressure torque \cite{nisar}.
+
+\textbf{Atmospheric drag.} For an effective area $A_D$ and coefficient $C_D$, the force model is
+\begin{align}
+ \vct v_{\rm rel}&=\vct v-\vct v_{\rm air},\qquad
+ \vct a_D=-\frac{\rho C_D A_D}{2m}\norm{\vct v_{\rm rel}}\vct v_{\rm rel},\\
+ \vct\tau_D&=(\vct r_{\rm CP}-\vct r_{\rm CM})\times\vct F_D ,
+ \qquad \vct F_D=m\vct a_D .
+\end{align}
+Compute torque vectors in the same body frame. The atmosphere can rotate with the primary and have winds; density $\rho$ varies strongly with altitude, time, composition and solar activity. Area and aerodynamic coefficients can depend on orientation, flow regime and appendage configuration. A local exponential law $\rho=\rho_0\exp[-(h-h_0)/H]$ with scale height $H$ is only an approximation. Near or within significant atmosphere, lift, moments, dynamic pressure, buffeting and aero-thermal constraints may also matter; a vacuum burn model cannot be extended by changing a safety threshold alone.
+
+\textbf{Example (illustrative Earth-orbit values, not Kerbin).} With $\rho=10^{-11}$ kg/m$^3$, $C_D=2.2$, $A_D/m=0.01$ m$^2$/kg and relative speed 7.5 km/s, drag acceleration is about $6.19\times10^{-6}$ m/s$^2$. Over 1000 s at constant density and speed the integrated magnitude is about 0.0062 m/s. Density can vary by orders of magnitude; this is a scale calculation, not a predicted trajectory. Long-duration orbit maintenance and low-thrust missions can accumulate appreciable effects even when instantaneous drag appears small. In an atmosphere, KSP may already apply aerodynamic forces; a KST-compatible force model should predict them, not reapply them unless intentionally replacing the stock dynamics.
+
+\textbf{Noncentral gravity.} In primary-equatorial inertial axes, the leading oblateness perturbation is commonly written
+\begin{equation}
+ \vct a_{J_2}=\frac{3J_2\mu R_e^2}{2r^5}
+ \begin{bmatrix}x(5z^2/r^2-1)\\y(5z^2/r^2-1)\\z(5z^2/r^2-3)\end{bmatrix}.
+\end{equation}
+$R_e$ is primary reference radius, $J_2$ its second zonal harmonic. It primarily changes the orbital plane and apsidal evolution over time. For third body $b$ at $\vct r_b$ relative to the primary, the differential gravitational acceleration is
+\begin{equation}
+ \vct a_{3b}=\mu_b\left(
+ \frac{\vct r_b-\vct r}{\norm{\vct r_b-\vct r}^3}
+ -\frac{\vct r_b}{\norm{\vct r_b}^3}\right).
+\end{equation}
+These are perturbation models; KST's same-primary patched-conic planner does not propagate them. Gravity gradient also exerts torque on an extended mass distribution:
+\begin{equation}
+ \vct\tau_{gg}=\frac{3\mu}{r^3}\widehat{\vct r}_G\times
+ (J\widehat{\vct r}_G),\qquad
+ \widehat{\vct r}_G=R(q_{IG})^T\frac{\vct r}{r}.
+\end{equation}
+
+\textbf{Radiation pressure and magnetics.} Solar photons deliver momentum as well as energy. A simplified flat projected-area model is $\vct a_{\rm SRP}=\chi P_s C_R(A_s/m)\widehat{\vct s}$, where $\widehat{\vct s}$ points away from the Sun, $P_s=S/c$ for irradiance $S$ at the vehicle, $C_R$ is an effective reflectivity coefficient, and $\chi\in[0,1]$ denotes eclipse fraction (0 for complete shadow, 1 for illumination). More detailed surface models account for specular/diffuse reflection, geometry and resulting pressure-center torque. Residual spacecraft magnetic moment also interacts with the primary magnetic field. Both drag and light-pressure torques can produce persistent wheel momentum buildup \cite{nisar,nasasoa}.
+
+\subsection{Consequences for navigation, cutoff and mission planning}
+In the extended model, the current delivered-impulse computation in Eq.~\eqref{eq:dv} attributes \emph{all} acceleration beyond central gravity to delivered impulse, including noncentral gravity, radiation pressure and drag. The quantity becomes biased as an estimate of engine impulse. A future translational navigator could compute
+\begin{equation}
+ \Delta\vct v_T\approx\Delta\vct v-
+ \int_{t_0}^{t_1}\left(\vct g_{\rm central}+\vct a_{J_2}
+ +\sum_b\vct a_{3b}+\vct a_D+\vct a_{\rm SRP}\right)dt ,
+\end{equation}
+with uncertainty on every subtracted contribution. Accelerometry directly observes specific force rather than thrust alone; it too includes non-gravitational drag/radiation pressure and sensor bias. Source separation relies on a force model, engine telemetry and navigation measurements. The estimated final orbit may retain a residual even if measured impulse agrees with the plan. Under perturbations the two-body angular momentum and eccentricity vector are not conserved; a target must specify the element definition (osculating or mean), frame and evaluation epoch.
+
+A translational error-state filter would add position/velocity errors, accelerometer bias and optionally drag/thrust-scale parameters. At minimum, the nominal dynamics follow Eq.~\eqref{eq:extendedorbit} with linearization of gravity and other force models, the attitude-to-thrust mapping and accelerometer noise. Independent GNSS-like observations in near-primary orbit, range/Doppler or landmark measurements, and later relative vision can update the trajectory. The estimated translational covariance must inform maneuver design, ignition and closeout. This is a larger extension than adding noise to ideal orbit telemetry: the GNC code should consume only the estimated state and its uncertainty while the simulator retains truth for verification.
+
+\subsection{Reliability, operations and unmodeled subsystem interactions}
+Real spacecraft operate with finite computing, electrical power, communication bandwidth and thermal margins. Radiation can upset memory or pose measurements; hardware can reset or degrade. Eclipse can reduce available power and change temperature; operation of wheels, avionics, heaters and engines competes for resources. Real autonomy requires a fault-management architecture defining allowed states, health monitoring, redundant sensors/actuators, degraded modes, recovery and independent safing. NASA's GNC technology survey illustrates the diverse sensor/actuator suites available for such mission-specific designs \cite{nasasoa}.
+
+Current KST includes source-health checks, rejection gates, navigation invalidation, authority guards, fail-closed burn logic and reacquisition after simulated time warp. It does not establish safety against arbitrary faults or flight hardware failures. Potential emulator events include dropped/delayed packets, correlated tracker bias, gyro stuck/saturated, clock resets, memory/catalog corruption, wheel failures, propulsion degradation and power loss. Any mission scheduler should inhibit new commands on a stale or rejected estimate and distinguish equipment that is temporarily unavailable from equipment known failed. Two star trackers sharing a catalog, time base or gyro do not remove common-cause failure.
+
+\subsection{Suggested staged implementation and verification}
+The following is a proposed development roadmap, not work completed in this release. Isolate physical truth, sensors, estimators and guidance interfaces. Use seed-controlled scenarios to reproduce bias, defects and disturbances; keep truth accessible only to the emulators, explicitly authorized survey/calibration functions and diagnostic logger. Model each layer separately before combining disturbances.
+
+\begin{longtable}{@{}L{1.35in}L{2.55in}L{2.44in}@{}}
+\toprule
+\textbf{Proposed stage} & \textbf{Implementation} & \textbf{Verify / measure}\\\midrule
+\endfirsthead
+\toprule
+\textbf{Proposed stage} & \textbf{Implementation} & \textbf{Verify / measure}\\\midrule
+\endhead
+1. Optical realism & Exposure integration, field distortion, PSF and defect/noise profile after ideal render; calibrate intrinsics and use calibrated ray projection. & Centroid bias versus field angle/brightness; dropout rate versus slew rate; independent full-quaternion error; false ID probability.\\
+2. Timing and IMU & Temperature, scale/misalignment, correlated noise, time offset and sensor-quality metadata. Introduce an accelerometer part. & Allan deviation; static bias, timestamp sweeps, coast drift; NIS and NEES consistency across independent seeds.\\
+3. Actuator physics & Per-wheel momentum, torque-speed limits, allocation, external torque profiles, unloading and changing mass/geometry. & Momentum saturation and recovery, actuator authority, slew/hold error, propulsive disturbance rejection; avoid saturating estimator/actuator models.\\
+4. Flexible dynamics & Low-order modal state plus wheel harmonics, camera/gyro differential flex and slosh. Disturbance, notch and isolation comparisons. & Frequency sweep; LOS jitter spectrum and exposure blur; modal stability margin; covariance consistency with both sensors.\\
+5. Perturbed orbit & Add coherent central/noncentral gravity, drag, SRP and third-body predictor options; instrument rather than double-apply stock forces. & Reference numerical propagation, orbit/impulse residual, uncertainty and sensitivity to density/force-model mismatch.\\
+6. Independent translation & Simulated GNSS, range/optical navigation and accelerometer data; bias-aware error-state filter and navigation-validity gates. & Position and velocity truth error, covariance, impulse uncertainty, sensor outage and reacquisition.\\
+7. Relative navigation and fault handling & Relative optical pose/ranging, translation control, safe approach constraints, faults and mission resource management. & Independent relative-state error, simulated failure/recovery and abort behavior; repeatable Monte Carlo end-to-end tests.\\
+\bottomrule
+\end{longtable}
+
+\note{Recommended next steps: prioritize optical exposure/defect modeling and gyro timing because they directly challenge the current arcsecond-level attitude estimates. Then add momentum and flexible-body dynamics as a distinct plant model. Before allowing atmospheric or long-duration perturbation-sensitive maneuvers, implement the extended force model, verify translation and update the burn impulse estimator. Keep shadow modes for comparisons and avoid changing active gating based on truth-only diagnostics.}
+
+\appendix
+\section{Notation and abbreviations}
+
+\begin{tabularx}{\linewidth}{@{}L{1.45in}Y@{}}
+\toprule
+Symbol / term & Definition\\\midrule
+GNC & Guidance, navigation and control.\\
+MEKF & Multiplicative extended Kalman filter.\\
+UT & KSP simulation universal time, seconds.\\
+ROI & Region of interest in detector image.\\
+NIS / NEES & Normalized innovation squared / normalized estimation error squared.\\
+ARW / LSB & Angle random walk / least significant bit (quantization step).\\
+FOV / DN & Field of view / digital number.\\
+PAW / SAS / RCS & Part action window / stability augmentation system / reaction control system.\\
+SOI / Isp & Sphere of influence / specific impulse.\\
+$q_{AB}$ & Active unit quaternion mapping frame $B$ coordinates into frame $A$.\\
+$X_i$ & Fixed gyro-to-camera mounting quaternion $q_{C_iG}$.\\
+$B$ & Wheel command-to-angular acceleration response matrix (context distinguishes this from the hand-eye relative rotation $B_i$).\\
+$P$ & Filter error covariance (context distinguishes pointing frame $P$).\\
+$\vct h,\vct e$ & Orbital angular momentum and eccentricity vectors.\\
+$h,T$ & Control extrapolation gap and gyro integration duration; other sections use explicitly defined orbital/slew symbols.\\
+$\vct D,\vct V_{\rm delivered}$ & Desired and measured inertial non-gravitational impulse vectors.\\
+\bottomrule
+\end{tabularx}
+
+
+\section{Source basis and reproducibility}
+This reference is based on the project's supplied incremental source/README files, particularly the last versions of the optical ROI, multi-camera MEKF, prior-aware calibration, attitude guidance, disturbance-aware prediction/covariance, orbital epoch fix, finite targeting, autonomous planning, mission management and flight dashboard releases. Equations follow those implementations and their engineering assumptions, with mathematical notation standardized for this document. The catalog and prior validation figures and controller plots were supplied by the developer; the autonomous mission example uses the recorded CSV files named in its section. No third-party KSP assets or proprietary game libraries are reproduced.
+
+Published literature and NASA mission documents are cited where they clarify algorithm pedigree, operational counterparts, or proposed physical models. The source packages and logs remain the authority for what KST implements; literature does not validate the user's particular simulated hardware or demonstrate that the same flight algorithms are used. Equations in the physical-fidelity section are proposed illustrative models, not additional implemented code.
+
+The LaTeX source is self-contained (figures drawn with TikZ; references embedded directly). To build using a full TeX Live or MiKTeX installation, run \texttt{pdflatex KST\_GNC\_Technical\_Reference.tex} twice, or use \texttt{latexmk -pdf} on the file. The table of contents and internal hyperlinks update on recompilation.
+
+\clearpage
+\renewcommand{\refname}{References}
+\addcontentsline{toc}{section}{References}
+\begin{thebibliography}{99}
+\setlength{\itemsep}{3pt}
+\small
+\bibitem{liebe} C. C. Liebe. Accuracy Performance of Star Trackers---A Tutorial. \emph{IEEE Transactions on Aerospace and Electronic Systems}, 38(2), 587--599, 2002. \href{https://doi.org/10.1109/TAES.2002.1008988}{DOI: 10.1109/TAES.2002.1008988}.
+\bibitem{sun} T. Sun, F. Xing, and Z. You. Optical System Error Analysis and Calibration Method of High-Accuracy Star Trackers. \emph{Sensors}, 13(4), 4598--4623, 2013. \href{https://pmc.ncbi.nlm.nih.gov/articles/PMC3673102/}{Open-access article}.
+\bibitem{mortari} D. Mortari, M. A. Samaan, C. Bruccoleri, and J. L. Junkins. The Pyramid Star Identification Technique. \emph{NAVIGATION}, 51(3), 2004. \href{https://doi.org/10.1002/j.2161-4296.2004.tb00349.x}{DOI: 10.1002/j.2161-4296.2004.tb00349.x}.
+\bibitem{shuster} M. D. Shuster and S. D. Oh. Three-Axis Attitude Determination from Vector Observations. \emph{Journal of Guidance and Control}, 4(1), 70--77, 1981. \href{https://ntrs.nasa.gov/citations/19810033694}{NASA NTRS 19810033694}.
+\bibitem{wahba} G. Wahba. A Least Squares Estimate of Satellite Attitude. \emph{SIAM Review}, 7(3), 409, 1965. \href{https://doi.org/10.1137/1007077}{DOI: 10.1137/1007077}.
+\bibitem{markleymortari} F. L. Markley and D. Mortari. How to Estimate Attitude from Vector Observations. AAS 99-427, 1999. \href{https://www.malcolmdshuster.com/FC_MarkleyMortari_Girdwood_1999_AAS.pdf}{Conference paper}.
+\bibitem{allan} N. El-Sheimy, H. Hou, and X. Niu. Analysis and Modeling of Inertial Sensors Using Allan Variance. \emph{IEEE Transactions on Instrumentation and Measurement}, 57(1), 140--149, 2008. \href{https://doi.org/10.1109/TIM.2007.908635}{DOI: 10.1109/TIM.2007.908635}.
+\bibitem{kalman} R. E. Kalman. A New Approach to Linear Filtering and Prediction Problems. \emph{Journal of Basic Engineering}, 82(1), 35--45, 1960. \href{https://doi.org/10.1115/1.3662552}{DOI: 10.1115/1.3662552}.
+\bibitem{markley} F. L. Markley. Attitude Error Representations for Kalman Filtering. \emph{Journal of Guidance, Control, and Dynamics}, 26(2), 311--317, 2003. \href{https://doi.org/10.2514/2.5048}{DOI: 10.2514/2.5048}; see also related \href{https://ntrs.nasa.gov/citations/20020060647}{NASA NTRS record}.
+\bibitem{crassidis} J. L. Crassidis, F. L. Markley, and Y. Cheng. Survey of Nonlinear Attitude Estimation Methods. \emph{Journal of Guidance, Control, and Dynamics}, 30(1), 12--28, 2007. \href{https://ancs.eng.buffalo.edu/wp-content/uploads/2025/09/att_survey07.pdf}{Author-hosted article}.
+\bibitem{barshalom} Y. Bar-Shalom. Update with Out-of-Sequence Measurements in Tracking: Exact Solution. \emph{IEEE Transactions on Aerospace and Electronic Systems}, 38(3), 769--777, 2002. \href{https://doi.org/10.1109/TAES.2002.1039398}{DOI: 10.1109/TAES.2002.1039398}.
+\bibitem{park} F. C. Park and B. J. Martin. Robot Sensor Calibration: Solving AX = XB on the Euclidean Group. \emph{IEEE Transactions on Robotics and Automation}, 10(5), 717--721, 1994. \href{https://ieeexplore.ieee.org/document/326576}{IEEE document 326576}.
+\bibitem{huber} P. J. Huber. Robust Estimation of a Location Parameter. \emph{Annals of Mathematical Statistics}, 35(1), 73--101, 1964. \href{https://doi.org/10.1214/aoms/1177703732}{DOI: 10.1214/aoms/1177703732}.
+\bibitem{marquardt} D. W. Marquardt. An Algorithm for Least-Squares Estimation of Nonlinear Parameters. \emph{SIAM Journal on Applied Mathematics}, 11(2), 431--441, 1963. \href{https://doi.org/10.1137/0111030}{DOI: 10.1137/0111030}.
+\bibitem{wie} B. Wie and P. M. Barba. Quaternion Feedback for Spacecraft Large Angle Maneuvers. AIAA 84-1032, 1984. \href{https://doi.org/10.2514/6.1984-1032}{DOI: 10.2514/6.1984-1032}.
+\bibitem{scarritt} S. K. Scarritt, B. G. Marchand, A. J. Brown, W. H. Tracy, and M. W. Weeks. An Autonomous Onboard Targeting Algorithm Using Finite Thrust Maneuvers. 2010. \href{https://ntrs.nasa.gov/citations/20100036821}{NASA NTRS 20100036821}.
+\bibitem{hohmann} NASA/JPL. \emph{Basics of Space Flight}, Chapter 4: Interplanetary Trajectories. \href{https://science.nasa.gov/learn/basics-of-space-flight/chapter4-1/}{NASA educational reference}.
+\bibitem{nasasoa} NASA Small Spacecraft Systems Virtual Institute. \emph{State-of-the-Art Small Spacecraft Technology}, Chapter 5: Guidance, Navigation, and Control. \href{https://www.nasa.gov/smallsat-institute/sst-soa/guidance-navigation-and-control/}{NASA technology survey}.
+\bibitem{hubble} NASA Science. Hubble: Pointing Control. \href{https://science.nasa.gov/mission/hubble/observatory/design/pointing-control/}{Observatory design reference}.
+\bibitem{jwst} M. W. McElwain et al. The James Webb Space Telescope Mission: Optical Telescope Element Design, Development, and Performance. \emph{Publications of the Astronomical Society of the Pacific}, 135, 058001, 2023. \href{https://ntrs.nasa.gov/citations/20230010809}{NASA NTRS 20230010809}.
+\bibitem{goes} T. Bevacqua et al. In-Flight Line-of-Sight Pointing Performance for the GOES-16 and GOES-17 Spacecraft. AAS 19-133, 2019. \href{https://ntrs.nasa.gov/citations/20190002517}{NASA NTRS 20190002517}.
+\bibitem{ds1} NASA/JPL. Deep Space 1: Advanced Technologies: Autonomous Navigation (AutoNav). \href{https://www.jpl.nasa.gov/nmp/ds1/tech/autonav.html}{Mission technology report}.
+\bibitem{orbitalexpress} R. M. Pinson, R. T. Howard, and A. F. Heaton. Orbital Express Advanced Video Guidance Sensor: Ground Testing, Flight Results and Comparisons. 2008. \href{https://ntrs.nasa.gov/citations/20080048264}{NASA NTRS 20080048264}.
+\bibitem{spice} NASA/JPL Navigation and Ancillary Information Facility. \emph{SPICE Toolkit: CSPICE\_STELAB}, stellar aberration correction. \href{https://naif.jpl.nasa.gov/pub/naif/toolkit_docs/MATLAB/mice/cspice_stelab.html}{Technical documentation}.
+\bibitem{masterson} R. A. Masterson, D. W. Miller, and R. L. Grogan. Development and Validation of Reaction Wheel Disturbance Models: Empirical Model. \emph{Journal of Sound and Vibration}, 249(3), 575--598, 2002. \href{https://doi.org/10.1006/jsvi.2001.3868}{DOI: 10.1006/jsvi.2001.3868}.
+\bibitem{cassini} P. J. Enright and G. A. Macala. Attitude and Articulation Control of the CRAF/Cassini Spacecraft in the Presence of Structural Flexibilities and Propellant Slosh. 1992. \href{https://ntrs.nasa.gov/citations/19930066603}{NASA NTRS 19930066603}.
+\bibitem{nisar} F. Rizvi. NISAR Spacecraft Environmental Torque Modeling During Operations. AIAA 2016-3524, 2016. \href{https://ntrs.nasa.gov/citations/20190025590}{NASA NTRS 20190025590}.
+\bibitem{vallado} D. A. Vallado, with technical contributions by W. D. McClain. \emph{Fundamentals of Astrodynamics and Applications}, 4th ed., Microcosm Press, 2013. \href{https://ndlsearch.ndl.go.jp/en/books/R100000136-I1970586434938441360}{Bibliographic record (ISBN 9781881883180)}.
+\end{thebibliography}
+
+\end{document}

@@ -1,0 +1,213 @@
+\relax 
+\providecommand\hyper@newdestlabel[2]{}
+\providecommand\HyField@AuxAddToFields[1]{}
+\providecommand\HyField@AuxAddToCoFields[2]{}
+\@writefile{toc}{\contentsline {section}{\numberline {1}System overview}{1}{section.1}\protected@file@percent }
+\@writefile{toc}{\contentsline {subsection}{\numberline {1.1}Responsibilities and information flow}{1}{subsection.1.1}\protected@file@percent }
+\@writefile{lof}{\contentsline {figure}{\numberline {1}{\ignorespaces Functional GNC architecture. Dashed links are predictive aids; they do not replace the optical measurement or gyro observations. The plant also generates the next rendered images and gyro samples (not drawn).}}{1}{figure.1}\protected@file@percent }
+\newlabel{fig:architecture}{{1}{1}{Functional GNC architecture. Dashed links are predictive aids; they do not replace the optical measurement or gyro observations. The plant also generates the next rendered images and gyro samples (not drawn)}{figure.1}{}}
+\@writefile{toc}{\contentsline {subsection}{\numberline {1.2}What is and is not independent of game truth}{2}{subsection.1.2}\protected@file@percent }
+\@writefile{toc}{\contentsline {section}{\numberline {2}Coordinate frames, rotations and time}{2}{section.2}\protected@file@percent }
+\newlabel{sec:frames}{{2}{2}{Coordinate frames, rotations and time}{section.2}{}}
+\@writefile{toc}{\contentsline {subsection}{\numberline {2.1}Quaternion operations}{2}{subsection.2.1}\protected@file@percent }
+\citation{liebe}
+\newlabel{eq:mount}{{3}{3}{Quaternion operations}{equation.3}{}}
+\@writefile{toc}{\contentsline {subsection}{\numberline {2.2}Dimensions and epochs}{3}{subsection.2.2}\protected@file@percent }
+\@writefile{toc}{\contentsline {section}{\numberline {3}Optical navigation: from pixels to attitude}{3}{section.3}\protected@file@percent }
+\@writefile{toc}{\contentsline {subsection}{\numberline {3.1}Optical rendering}{3}{subsection.3.1}\protected@file@percent }
+\citation{sun}
+\@writefile{toc}{\contentsline {subsection}{\numberline {3.2}Centroid detection}{4}{subsection.3.2}\protected@file@percent }
+\newlabel{eq:centroid}{{8}{4}{Centroid detection}{equation.8}{}}
+\@writefile{lot}{\contentsline {table}{\numberline {1}{\ignorespaces Representative C\# detector constants. Flux is a digital brightness proxy, not a calibrated magnitude.}}{4}{table.1}\protected@file@percent }
+\@writefile{toc}{\contentsline {subsection}{\numberline {3.3}Pinhole model and star rays}{4}{subsection.3.3}\protected@file@percent }
+\citation{mortari}
+\citation{shuster}
+\newlabel{eq:ray}{{10}{5}{Pinhole model and star rays}{equation.10}{}}
+\@writefile{toc}{\contentsline {subsection}{\numberline {3.4}One-time sky catalog calibration}{5}{subsection.3.4}\protected@file@percent }
+\@writefile{toc}{\contentsline {subsection}{\numberline {3.5}Lost-in-space recognition}{5}{subsection.3.5}\protected@file@percent }
+\citation{wahba}
+\citation{markleymortari}
+\@writefile{toc}{\contentsline {subsection}{\numberline {3.6}Wahba attitude solution}{6}{subsection.3.6}\protected@file@percent }
+\@writefile{toc}{\contentsline {subsection}{\numberline {3.7}Tracking modes and MEKF-assisted association}{6}{subsection.3.7}\protected@file@percent }
+\citation{allan}
+\@writefile{lof}{\contentsline {figure}{\numberline {2}{\ignorespaces Conceptual projected uncertainty ellipse. Inside the rectangle alone is not enough to assign a catalog ID; the exact Mahalanobis test and optical verification are required.}}{7}{figure.2}\protected@file@percent }
+\@writefile{toc}{\contentsline {subsection}{\numberline {3.8}Predictive region-of-interest (ROI) centroiding}{7}{subsection.3.8}\protected@file@percent }
+\citation{kalman}
+\citation{markley}
+\citation{crassidis}
+\@writefile{toc}{\contentsline {section}{\numberline {4}Gyroscope and attitude state estimation}{8}{section.4}\protected@file@percent }
+\@writefile{toc}{\contentsline {subsection}{\numberline {4.1}Simulated rate transducer}{8}{subsection.4.1}\protected@file@percent }
+\@writefile{toc}{\contentsline {subsection}{\numberline {4.2}MEKF state and process model}{8}{subsection.4.2}\protected@file@percent }
+\citation{barshalom}
+\@writefile{toc}{\contentsline {subsection}{\numberline {4.3}Optical measurement update}{9}{subsection.4.3}\protected@file@percent }
+\@writefile{toc}{\contentsline {subsection}{\numberline {4.4}Delayed and multiple-camera fusion}{9}{subsection.4.4}\protected@file@percent }
+\@writefile{lof}{\contentsline {figure}{\numberline {3}{\ignorespaces Example of out-of-order optical update: a late camera A fix is inserted at its acquisition epoch. Commit only if all replay gates pass.}}{10}{figure.3}\protected@file@percent }
+\newlabel{fig:replay}{{3}{10}{Example of out-of-order optical update: a late camera A fix is inserted at its acquisition epoch. Commit only if all replay gates pass}{figure.3}{}}
+\@writefile{toc}{\contentsline {subsection}{\numberline {4.5}Uncertainty-based navigation validity}{10}{subsection.4.5}\protected@file@percent }
+\citation{park}
+\citation{huber}
+\citation{marquardt}
+\@writefile{toc}{\contentsline {section}{\numberline {5}Geometry calibration and observability}{11}{section.5}\protected@file@percent }
+\newlabel{sec:mount}{{5}{11}{Geometry calibration and observability}{section.5}{}}
+\@writefile{toc}{\contentsline {subsection}{\numberline {5.1}Reference gyro--camera alignment}{11}{subsection.5.1}\protected@file@percent }
+\@writefile{toc}{\contentsline {subsection}{\numberline {5.2}Preflight metrology prior}{11}{subsection.5.2}\protected@file@percent }
+\@writefile{toc}{\contentsline {subsection}{\numberline {5.3}Prior-aware calibration maneuver planning}{12}{subsection.5.3}\protected@file@percent }
+\@writefile{toc}{\contentsline {subsection}{\numberline {5.4}Secondary trackers and persistent mounting identity}{12}{subsection.5.4}\protected@file@percent }
+\citation{wie}
+\@writefile{toc}{\contentsline {section}{\numberline {6}Attitude guidance and reaction-wheel control}{13}{section.6}\protected@file@percent }
+\@writefile{toc}{\contentsline {subsection}{\numberline {6.1}Wheel response identification}{13}{subsection.6.1}\protected@file@percent }
+\@writefile{toc}{\contentsline {subsection}{\numberline {6.2}Quaternion control law}{13}{subsection.6.2}\protected@file@percent }
+\newlabel{eq:control}{{46}{13}{Quaternion control law}{equation.46}{}}
+\@writefile{toc}{\contentsline {subsection}{\numberline {6.3}Time-varying references and feedforward}{14}{subsection.6.3}\protected@file@percent }
+\@writefile{lof}{\contentsline {figure}{\numberline {4}{\ignorespaces Quintic reference derivatives versus normalized time. The acceleration curve is scaled for display; prescribed actual units follow the equations.}}{14}{figure.4}\protected@file@percent }
+\@writefile{toc}{\contentsline {subsection}{\numberline {6.4}Disturbance rejection}{14}{subsection.6.4}\protected@file@percent }
+\@writefile{toc}{\contentsline {section}{\numberline {7}Control-epoch prediction and uncertainty}{15}{section.7}\protected@file@percent }
+\newlabel{sec:prediction}{{7}{15}{Control-epoch prediction and uncertainty}{section.7}{}}
+\@writefile{toc}{\contentsline {subsection}{\numberline {7.1}Acceleration-assisted attitude and rate}{15}{subsection.7.1}\protected@file@percent }
+\@writefile{toc}{\contentsline {subsection}{\numberline {7.2}Disturbance-aware mean}{16}{subsection.7.2}\protected@file@percent }
+\@writefile{toc}{\contentsline {subsection}{\numberline {7.3}Prediction covariance budget}{16}{subsection.7.3}\protected@file@percent }
+\@writefile{toc}{\contentsline {subsection}{\numberline {7.4}Net disturbance covariance}{16}{subsection.7.4}\protected@file@percent }
+\@writefile{toc}{\contentsline {section}{\numberline {8}Orbital reference frame guidance}{17}{section.8}\protected@file@percent }
+\@writefile{toc}{\contentsline {subsection}{\numberline {8.1}Coherent ideal translational state}{17}{subsection.8.1}\protected@file@percent }
+\@writefile{lot}{\contentsline {table}{\numberline {2}{\ignorespaces Implemented orbital pointing directions. Radial out/in follows velocity-perpendicular stock-style convention, distinct from true radial zenith/nadir.}}{17}{table.2}\protected@file@percent }
+\@writefile{toc}{\contentsline {subsection}{\numberline {8.2}Moving orbital rates and capture}{18}{subsection.8.2}\protected@file@percent }
+\@writefile{toc}{\contentsline {section}{\numberline {9}Maneuver-node guidance and burn execution}{18}{section.9}\protected@file@percent }
+\@writefile{toc}{\contentsline {subsection}{\numberline {9.1}Frozen node and authorization}{18}{subsection.9.1}\protected@file@percent }
+\@writefile{toc}{\contentsline {subsection}{\numberline {9.2}Duration, ignition and throttle}{19}{subsection.9.2}\protected@file@percent }
+\@writefile{toc}{\contentsline {subsection}{\numberline {9.3}Closed-loop delivered vector $\Delta v$}{19}{subsection.9.3}\protected@file@percent }
+\newlabel{eq:dv}{{74}{19}{Closed-loop delivered vector \texorpdfstring {$\Delta v$}{delta-v}}{equation.74}{}}
+\@writefile{toc}{\contentsline {subsection}{\numberline {9.4}Closed-loop vector steering}{19}{subsection.9.4}\protected@file@percent }
+\citation{scarritt}
+\@writefile{toc}{\contentsline {section}{\numberline {10}Finite-duration orbital targeting}{20}{section.10}\protected@file@percent }
+\newlabel{sec:finite}{{10}{20}{Finite-duration orbital targeting}{section.10}{}}
+\@writefile{toc}{\contentsline {subsection}{\numberline {10.1}Target orbital invariants}{20}{subsection.10.1}\protected@file@percent }
+\newlabel{eq:invariants}{{80}{20}{Target orbital invariants}{equation.80}{}}
+\@writefile{toc}{\contentsline {subsection}{\numberline {10.2}Preflight optimization}{20}{subsection.10.2}\protected@file@percent }
+\citation{hohmann}
+\@writefile{toc}{\contentsline {subsection}{\numberline {10.3}Online shooting and final verification}{21}{subsection.10.3}\protected@file@percent }
+\@writefile{toc}{\contentsline {section}{\numberline {11}Autonomous orbital maneuver planning}{21}{section.11}\protected@file@percent }
+\@writefile{toc}{\contentsline {subsection}{\numberline {11.1}Goal and two-body propagation}{21}{subsection.11.1}\protected@file@percent }
+\@writefile{toc}{\contentsline {subsection}{\numberline {11.2}Candidate maneuver families}{22}{subsection.11.2}\protected@file@percent }
+\@writefile{lof}{\contentsline {figure}{\numberline {5}{\ignorespaces Conceptual two-impulse Hohmann-like raise (not to scale). The finite-burn executor corrects the nominal impulses and verifies the achieved orbital invariants.}}{22}{figure.5}\protected@file@percent }
+\@writefile{toc}{\contentsline {section}{\numberline {12}Autonomous mission management}{23}{section.12}\protected@file@percent }
+\@writefile{toc}{\contentsline {subsection}{\numberline {12.1}Mission state machine}{23}{subsection.12.1}\protected@file@percent }
+\@writefile{lof}{\contentsline {figure}{\numberline {6}{\ignorespaces Simplified mission state transitions. Any relevant failed safety or authorization check can suspend/abort progression. Completion requires verified final goal; a nominal plan is not a committed queue.}}{23}{figure.6}\protected@file@percent }
+\@writefile{toc}{\contentsline {subsection}{\numberline {12.2}Warp, pre-wake and navigation reacquisition}{24}{subsection.12.2}\protected@file@percent }
+\@writefile{toc}{\contentsline {subsection}{\numberline {12.3}Budget accounting}{24}{subsection.12.3}\protected@file@percent }
+\@writefile{toc}{\contentsline {section}{\numberline {13}Flight dashboard, operational workflow and safeguards}{24}{section.13}\protected@file@percent }
+\@writefile{toc}{\contentsline {subsection}{\numberline {13.1}User interface}{24}{subsection.13.1}\protected@file@percent }
+\@writefile{toc}{\contentsline {subsection}{\numberline {13.2}Algorithm selection}{25}{subsection.13.2}\protected@file@percent }
+\@writefile{toc}{\contentsline {subsection}{\numberline {13.3}Recommended sequence before autonomous flight}{25}{subsection.13.3}\protected@file@percent }
+\gdef \LT@i {\LT@entry 
+    {1}{157.76744pt}\LT@entry 
+    {1}{77.04256pt}\LT@entry 
+    {1}{244.49121pt}}
+\@writefile{toc}{\contentsline {subsection}{\numberline {13.4}Configuration and failure triage}{26}{subsection.13.4}\protected@file@percent }
+\@writefile{toc}{\contentsline {section}{\numberline {14}Verification and demonstrated performance}{27}{section.14}\protected@file@percent }
+\@writefile{toc}{\contentsline {subsection}{\numberline {14.1}Metrics and their meanings}{27}{subsection.14.1}\protected@file@percent }
+\@writefile{toc}{\contentsline {subsection}{\numberline {14.2}Earlier flight tests}{27}{subsection.14.2}\protected@file@percent }
+\@writefile{toc}{\contentsline {subsection}{\numberline {14.3}Autonomous Hohmann transfer case study}{28}{subsection.14.3}\protected@file@percent }
+\@writefile{lot}{\contentsline {table}{\numberline {4}{\ignorespaces Successful mission leg results from recorded control and mission logs, rounded for readability. Delivered path excludes modeled central gravity.}}{28}{table.4}\protected@file@percent }
+\@writefile{lof}{\contentsline {figure}{\numberline {7}{\ignorespaces Measured orbit evolution: blue dot marks periapsis; orange marks apoapsis. Nearly circular points overlap at this scale.}}{28}{figure.7}\protected@file@percent }
+\gdef \LT@ii {\LT@entry 
+    {1}{146.92627pt}\LT@entry 
+    {1}{323.98755pt}}
+\@writefile{toc}{\contentsline {section}{\numberline {15}Software organization, diagnostics and next steps}{29}{section.15}\protected@file@percent }
+\@writefile{toc}{\contentsline {subsection}{\numberline {15.1}Implementation structure}{29}{subsection.15.1}\protected@file@percent }
+\@writefile{toc}{\contentsline {subsection}{\numberline {15.2}Logging and testing strategy}{30}{subsection.15.2}\protected@file@percent }
+\@writefile{toc}{\contentsline {subsection}{\numberline {15.3}Known limitations and development roadmap}{31}{subsection.15.3}\protected@file@percent }
+\citation{nasasoa}
+\citation{liebe}
+\citation{mortari}
+\citation{shuster}
+\citation{markleymortari}
+\citation{markley}
+\citation{crassidis}
+\citation{park}
+\citation{sun}
+\citation{wie}
+\citation{nasasoa}
+\citation{ds1}
+\citation{scarritt}
+\citation{ds1}
+\citation{orbitalexpress}
+\gdef \LT@iii {\LT@entry 
+    {1}{94.16948pt}\LT@entry 
+    {1}{196.28871pt}\LT@entry 
+    {1}{191.73442pt}}
+\@writefile{toc}{\contentsline {section}{\numberline {16}Relationship to operational spacecraft GNC}{32}{section.16}\protected@file@percent }
+\newlabel{sec:realgnc}{{16}{32}{Relationship to operational spacecraft GNC}{section.16}{}}
+\@writefile{toc}{\contentsline {subsection}{\numberline {16.1}Architecture and algorithm pedigree}{32}{subsection.16.1}\protected@file@percent }
+\citation{hubble}
+\citation{jwst}
+\citation{goes}
+\@writefile{toc}{\contentsline {subsection}{\numberline {16.2}Hubble Space Telescope: fine pointing and sensor hierarchy}{33}{subsection.16.2}\protected@file@percent }
+\@writefile{toc}{\contentsline {subsection}{\numberline {16.3}James Webb Space Telescope: precision line-of-sight control}{33}{subsection.16.3}\protected@file@percent }
+\@writefile{toc}{\contentsline {subsection}{\numberline {16.4}GOES-16 and GOES-17: disturbance isolation and rejection}{33}{subsection.16.4}\protected@file@percent }
+\citation{ds1}
+\citation{orbitalexpress}
+\citation{hubble}
+\citation{jwst}
+\@writefile{toc}{\contentsline {subsection}{\numberline {16.5}Deep Space 1: optical navigation and autonomous maneuvering}{34}{subsection.16.5}\protected@file@percent }
+\@writefile{toc}{\contentsline {subsection}{\numberline {16.6}Orbital Express: autonomous rendezvous and docking}{34}{subsection.16.6}\protected@file@percent }
+\@writefile{toc}{\contentsline {subsection}{\numberline {16.7}Interpreting pointing and navigation performance}{34}{subsection.16.7}\protected@file@percent }
+\citation{liebe}
+\citation{sun}
+\citation{sun}
+\@writefile{toc}{\contentsline {section}{\numberline {17}Physical fidelity: simplifications and proposed extensions}{35}{section.17}\protected@file@percent }
+\newlabel{sec:fidelity}{{17}{35}{Physical fidelity: simplifications and proposed extensions}{section.17}{}}
+\@writefile{toc}{\contentsline {subsection}{\numberline {17.1}Optical imaging, aberrations and detector noise}{35}{subsection.17.1}\protected@file@percent }
+\citation{spice}
+\citation{allan}
+\@writefile{toc}{\contentsline {subsection}{\numberline {17.2}Gyroscope, accelerometer and timing effects}{36}{subsection.17.2}\protected@file@percent }
+\citation{nasasoa}
+\citation{masterson}
+\@writefile{toc}{\contentsline {subsection}{\numberline {17.3}Rigid-body dynamics and reaction-wheel momentum}{37}{subsection.17.3}\protected@file@percent }
+\citation{cassini}
+\citation{vallado}
+\@writefile{toc}{\contentsline {subsection}{\numberline {17.4}Vibrations, flexible structures and propulsion disturbances}{38}{subsection.17.4}\protected@file@percent }
+\@writefile{toc}{\contentsline {subsection}{\numberline {17.5}Orbital perturbations, aerodynamic drag and environmental torque}{38}{subsection.17.5}\protected@file@percent }
+\citation{nisar}
+\citation{nisar}
+\citation{nasasoa}
+\newlabel{eq:extendedorbit}{{106}{39}{Orbital perturbations, aerodynamic drag and environmental torque}{equation.106}{}}
+\citation{nasasoa}
+\@writefile{toc}{\contentsline {subsection}{\numberline {17.6}Consequences for navigation, cutoff and mission planning}{40}{subsection.17.6}\protected@file@percent }
+\@writefile{toc}{\contentsline {subsection}{\numberline {17.7}Reliability, operations and unmodeled subsystem interactions}{40}{subsection.17.7}\protected@file@percent }
+\@writefile{toc}{\contentsline {subsection}{\numberline {17.8}Suggested staged implementation and verification}{40}{subsection.17.8}\protected@file@percent }
+\gdef \LT@iv {\LT@entry 
+    {1}{103.56493pt}\LT@entry 
+    {1}{196.28871pt}\LT@entry 
+    {1}{182.33897pt}}
+\@writefile{toc}{\contentsline {section}{\numberline {A}Notation and abbreviations}{42}{section.A}\protected@file@percent }
+\@writefile{toc}{\contentsline {section}{\numberline {B}Source basis and reproducibility}{42}{section.B}\protected@file@percent }
+\bibcite{liebe}{1}
+\bibcite{sun}{2}
+\bibcite{mortari}{3}
+\bibcite{shuster}{4}
+\bibcite{wahba}{5}
+\bibcite{markleymortari}{6}
+\bibcite{allan}{7}
+\bibcite{kalman}{8}
+\bibcite{markley}{9}
+\bibcite{crassidis}{10}
+\bibcite{barshalom}{11}
+\bibcite{park}{12}
+\bibcite{huber}{13}
+\bibcite{marquardt}{14}
+\bibcite{wie}{15}
+\bibcite{scarritt}{16}
+\bibcite{hohmann}{17}
+\bibcite{nasasoa}{18}
+\bibcite{hubble}{19}
+\bibcite{jwst}{20}
+\bibcite{goes}{21}
+\bibcite{ds1}{22}
+\@writefile{toc}{\contentsline {section}{References}{43}{section.B}\protected@file@percent }
+\bibcite{orbitalexpress}{23}
+\bibcite{spice}{24}
+\bibcite{masterson}{25}
+\bibcite{cassini}{26}
+\bibcite{nisar}{27}
+\bibcite{vallado}{28}
+\gdef \@abspage@last{47}
